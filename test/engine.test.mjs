@@ -1,10 +1,10 @@
 // Engine tests (no browser): node test/engine.test.mjs
 // MIT License, Copyright (c) 2026 Brad Stefanov (snicker02)
-import { buildVolume, sampleImage, occupancy, cloneVolume, fitImage, blurFitted } from '../engine/volume.js?v=1.3.1';
-import { slicer, sliceList, runPass, passSig } from '../engine/bend.js?v=1.3.1';
-import { voxelMesh, pointCloud, surfaceNets } from '../render/mesh.js?v=1.3.1';
-import { toPLY, toOBJ, toSTL } from '../render/models.js?v=1.3.1';
-import { buildScene, clipMask, changedMask, masks, MODES, MODEL_FORMATS } from '../render/scene.js?v=1.3.1';
+import { buildVolume, sampleImage, occupancy, cloneVolume, fitImage, blurFitted } from '../engine/volume.js?v=1.4.0';
+import { slicer, sliceList, runPass, passSig } from '../engine/bend.js?v=1.4.0';
+import { voxelMesh, pointCloud, surfaceNets, mergeMeshes } from '../render/mesh.js?v=1.4.0';
+import { toPLY, toOBJ, toSTL } from '../render/models.js?v=1.4.0';
+import { buildScene, clipMask, changedMask, masks, MODES, MODEL_FORMATS } from '../render/scene.js?v=1.4.0';
 import { EFFECT_LIST, randomParams } from '../databender/engine/effects.js?v=3.8.1';
 import { makeStep } from '../databender/engine/pipeline.js?v=3.8.1';
 import { mulberry32 } from '../databender/engine/util.js?v=3.8.1';
@@ -47,6 +47,24 @@ ok(V.X === 40 && V.Y === 30, 'extrude keeps the image shape ' + V.X + '×' + V.Y
     for (let i = 0; i < m.count; i++) if (m.col[i * 3] !== 230 || m.col[i * 3 + 1] !== 20 || m.col[i * 3 + 2] !== 20) bad++;
     ok(m.count > 0 && bad === 0, `surface smooth ${smooth}: every vertex takes its colour from matter (${bad} off)`);
   }
+}
+
+// --- ambient occlusion: voxels and surfaces carry it, flat open faces stay unshaded, creases darken
+{
+  const occA = occupancy(V, 24), vmA = voxelMesh(V, occA), snA = surfaceNets(V, occA, { smooth: 1 });
+  ok(vmA.ao && vmA.ao.length >= vmA.count && snA.ao && snA.ao.length >= snA.count, 'meshes carry AO');
+  let open = 0, dark = 0; for (let i = 0; i < vmA.count; i++) { if (vmA.ao[i] === 255) open++; if (vmA.ao[i] < 255) dark++; }
+  ok(open > dark && dark > 0, `voxel AO: mostly open, some occluded (${open} / ${dark})`);
+  // a single voxel: nothing around it, so every corner is open
+  const one = { X: 3, Y: 3, Z: 3, rgb: new Uint8Array(81) }, o1 = new Uint8Array(27); o1[13] = 1; one.rgb.fill(200);
+  ok(voxelMesh(one, o1).ao.every(a => a === 255), 'lone voxel is fully open');
+  // an L-shaped step: the inner corner is darker than the open top
+  const L = { X: 4, Y: 4, Z: 4, rgb: new Uint8Array(192).fill(200) }, oL = new Uint8Array(64);
+  for (let z = 0; z < 4; z++) for (let x = 0; x < 4; x++) { oL[(z * 4 + 0) * 4 + x] = 1; if (x === 0) oL[(z * 4 + 1) * 4 + x] = 1; }
+  ok(Math.min(...voxelMesh(L, oL).ao) <= 170, 'inner corner of a step is occluded');
+  const mm = mergeMeshes([vmA, pointCloud(V, occA)]);
+  ok(!mm || mm.kind === 'tri', 'merge keeps kind');
+  const ms = mergeMeshes([snA, snA]); ok(ms.ao && ms.ao.length === ms.count && ms.ao[snA.count] === snA.ao[0], 'merge keeps AO');
 }
 
 // --- the resolution limit

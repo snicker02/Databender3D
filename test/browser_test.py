@@ -145,6 +145,14 @@ with sync_playwright() as p:
         pg.evaluate("m => window.__kit.set('render', 'volume')", None)
         pg.evaluate("l => { window.__db3d.S.d.look = l; window.__kit.rebuild('display'); }", look); pg.evaluate(D + ".applyNow()"); settle(pg)
         pg.screenshot(path=f'{SHOTS}/03-volume-{look}.png')
+    # fog, depth of field and AO in every kind of scene, live and in an export render
+    for mode in ['voxels', 'surface', 'volume', 'slices']:
+        pg.evaluate("m => { const k = window.__kit; k.set('render', m); k.set('fog', 0.6); k.set('dof', 0.7); k.set('focus', -0.3); k.set('ao', 1); }", mode)
+        pg.wait_for_timeout(400)
+        r = pg.evaluate("(() => { const c = window.__db3d.view.renderTo(320, 240, { box: false }); if (!c) return null; const d = c.getContext('2d').getImageData(0, 0, 320, 240).data; let s = 0, v = 0; for (let i = 0; i < d.length; i += 4) { s += d[i]; v += d[i] * d[i]; } const m = s / (d.length / 4); return [m, v / (d.length / 4) - m * m]; })()")
+        ok(r is not None and r[1] > 5, mode + ': fog + DOF render has an image ' + str(r))
+        pg.screenshot(path=f'{SHOTS}/03-fogdof-{mode}.png')
+    pg.evaluate("window.__kit.set('fog', 0); window.__kit.set('dof', 0); window.__kit.set('focus', 0); window.__kit.set('ao', 0.6)")
     # model export is refused with a message where a mode has no geometry
     pg.evaluate("window.__kit.set('render', 'volume')"); pg.wait_for_timeout(150)
     pg.click('.sk-top button[title^="Export"]'); pg.wait_for_timeout(150); pg.click('.sk-xp .sk-btn:has-text("3D model PLY")'); pg.wait_for_timeout(200)

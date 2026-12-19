@@ -1,6 +1,7 @@
 // Meshes from a voxel volume. Pure — no DOM.
 // Every builder returns { kind: 'tri'|'points', count, pos: Float32Array(count*3), nrm: Float32Array|null, col: Uint8Array(count*3) }
 // in voxel units, centred on the origin (y up). The renderer scales to the view; model exports use voxel units.
+// Voxels and surfaces also carry ao: Uint8Array(count) ambient occlusion (255 open … 0 buried), used only for shading.
 // MIT License, Copyright (c) 2026 Brad Stefanov (snicker02)
 
 export const MAX_FACES = 3000000;
@@ -15,7 +16,8 @@ export function voxelMesh(v, occ) {
     faces += (!at(x - 1, y, z)) + (!at(x + 1, y, z)) + (!at(x, y - 1, z)) + (!at(x, y + 1, z)) + (!at(x, y, z - 1)) + (!at(x, y, z + 1));
   }
   const capped = faces > MAX_FACES; if (capped) faces = MAX_FACES;
-  const n = faces * 6, pos = new Float32Array(n * 3), nrm = new Float32Array(n * 3), col = new Uint8Array(n * 3);
+  const n = faces * 6, pos = new Float32Array(n * 3), nrm = new Float32Array(n * 3), col = new Uint8Array(n * 3), ao = new Uint8Array(n);
+  const AOV = [255, 170, 100, 45];   // corner occlusion: 0..3 neighbours in the layer outside the face
   // corners of each face as offsets from the voxel centre, wound counter-clockwise seen from outside
   const F = [
     [[-1, 0, 0], [[-.5, -.5, -.5], [-.5, -.5, .5], [-.5, .5, .5], [-.5, .5, -.5]]],
@@ -36,15 +38,24 @@ export function voxelMesh(v, occ) {
       if (at(x + nn[0], y + nn[1], z + nn[2])) continue;
       if (w >= n) break outer;
       const C = F[f][1];
+      // classic voxel corner AO: the two side voxels and the corner voxel in the layer the face looks into
+      const ax = nn[0] ? 0 : nn[1] ? 1 : 2, t1 = ax === 0 ? 1 : 0, t2 = ax === 2 ? 1 : 2;
+      const cao = C.map(c => {
+        const b = [x + nn[0], y + nn[1], z + nn[2]], s1 = b.slice(), s2 = b.slice(), cc = b.slice();
+        const d1 = c[t1] > 0 ? 1 : -1, d2 = c[t2] > 0 ? 1 : -1;
+        s1[t1] += d1; s2[t2] += d2; cc[t1] += d1; cc[t2] += d2;
+        const a = at(s1[0], s1[1], s1[2]), bq = at(s2[0], s2[1], s2[2]);
+        return AOV[a && bq ? 3 : a + bq + at(cc[0], cc[1], cc[2])];
+      });
       for (let t = 0; t < 6; t++) {
         const c = C[TRI[t]], o = w * 3;
         pos[o] = x - cx + c[0]; pos[o + 1] = y - cy + c[1]; pos[o + 2] = z - cz + c[2];
         nrm[o] = nn[0]; nrm[o + 1] = nn[1]; nrm[o + 2] = nn[2];
-        col[o] = r; col[o + 1] = g; col[o + 2] = b; w++;
+        col[o] = r; col[o + 1] = g; col[o + 2] = b; ao[w] = cao[TRI[t]]; w++;
       }
     }
   }
-  return { kind: 'tri', count: w, pos, nrm, col, capped };
+  return { kind: 'tri', count: w, pos, nrm, col, ao, capped };
 }
 
 /** Points: the centre of every matter voxel on the surface (it has an empty 6-neighbour). */
@@ -87,7 +98,7 @@ export function surfaceNets(v, occ, o = {}) {
   const cxv = (X - 1) / 2 + P, cyv = (Y - 1) / 2 + P, czv = (Z - 1) / 2 + P;
   // cells: corner (x, y, z) .. (x+1, y+1, z+1) for x < PX-1 …
   const CX = PX - 1, CY = PY - 1, CZ = PZ - 1, cellV = new Int32Array(CX * CY * CZ).fill(-1);
-  const vp = [], vc = [];
+  const vp = [], vc = [], va = [];
   const EDGES = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
   const cd = new Float32Array(8);
   for (let z = 0; z < CZ; z++) for (let y = 0; y < CY; y++) for (let x = 0; x < CX; x++) {
@@ -123,6 +134,14 @@ export function surfaceNets(v, occ, o = {}) {
       }
     }
     if (!nc) { r = g = b = 128; nc = 1; }      // unreachable: the field is only above the iso level within sm voxels of matter
+    // AO: how much of the 4×4×4 block of voxels around the vertex is matter (half = flat, more = a crease)
+    let fill = 0, tot = 0;
+    for (let dz = -1; dz <= 2; dz++) for (let dy = -1; dy <= 2; dy++) for (let dx = -1; dx <= 2; dx++) {
+      const vx = x - P + dx, vy = y - P + dy, vz = z - P + dz; tot++;
+      if (vx < 0 || vy < 0 || vz < 0 || vx >= X || vy >= Y || vz >= Z) continue;
+      fill += occ[(vz * Y + vy) * X + vx];
+    }
+    va.push(Math.round(255 * Math.max(0.12, Math.min(1, 1 - Math.max(0, fill / tot - 0.5) * 2.4))));
     cellV[(z * CY + y) * CX + x] = vp.length / 3;
     vp.push(x + sx / ne - cxv, y + sy / ne - cyv, z + sz / ne - czv);
     vc.push(r / nc, g / nc, b / nc);
@@ -153,14 +172,14 @@ export function surfaceNets(v, occ, o = {}) {
     for (const k of [a, b, c]) { N[k] += nx; N[k + 1] += ny; N[k + 2] += nz; }
   }
   for (let i = 0; i < nv; i++) { const l = Math.hypot(N[i * 3], N[i * 3 + 1], N[i * 3 + 2]) || 1; N[i * 3] /= l; N[i * 3 + 1] /= l; N[i * 3 + 2] /= l; }
-  const count = Math.min(tris.length, MAX_FACES * 3), pos = new Float32Array(count * 3), nrm = new Float32Array(count * 3), col = new Uint8Array(count * 3);
+  const count = Math.min(tris.length, MAX_FACES * 3), pos = new Float32Array(count * 3), nrm = new Float32Array(count * 3), col = new Uint8Array(count * 3), ao = new Uint8Array(count);
   for (let t = 0; t < count; t++) {
     const s = tris[t] * 3, o = t * 3;
     pos[o] = vp[s]; pos[o + 1] = vp[s + 1]; pos[o + 2] = vp[s + 2];
     nrm[o] = N[s]; nrm[o + 1] = N[s + 1]; nrm[o + 2] = N[s + 2];
-    col[o] = vc[s]; col[o + 1] = vc[s + 1]; col[o + 2] = vc[s + 2];
+    col[o] = vc[s]; col[o + 1] = vc[s + 1]; col[o + 2] = vc[s + 2]; ao[t] = va[tris[t]];
   }
-  return { kind: 'tri', count, pos, nrm, col, capped: tris.length > count };
+  return { kind: 'tri', count, pos, nrm, col, ao, capped: tris.length > count };
 }
 
 const CUBE_FACES = [
@@ -250,8 +269,14 @@ export function wireMesh(v, occ) {
 export function mergeMeshes(list) {
   const ms = list.filter(m => m && m.count);
   if (!ms.length) return null;
-  const n = ms.reduce((a, m) => a + m.count, 0), pos = new Float32Array(n * 3), col = new Uint8Array(n * 3), nrm = ms.every(m => m.nrm) ? new Float32Array(n * 3) : null;
+  const n = ms.reduce((a, m) => a + m.count, 0), pos = new Float32Array(n * 3), col = new Uint8Array(n * 3);
+  const nrm = ms.every(m => m.nrm) ? new Float32Array(n * 3) : null, ao = ms.some(m => m.ao) ? new Uint8Array(n).fill(255) : null;
   let o = 0;
-  for (const m of ms) { pos.set(m.pos.subarray(0, m.count * 3), o * 3); col.set(m.col.subarray(0, m.count * 3), o * 3); if (nrm) nrm.set(m.nrm.subarray(0, m.count * 3), o * 3); o += m.count; }
-  return { kind: ms[0].kind, count: n, pos, nrm, col, capped: ms.some(m => m.capped) };
+  for (const m of ms) {
+    pos.set(m.pos.subarray(0, m.count * 3), o * 3); col.set(m.col.subarray(0, m.count * 3), o * 3);
+    if (nrm) nrm.set(m.nrm.subarray(0, m.count * 3), o * 3);
+    if (ao && m.ao) ao.set(m.ao.subarray(0, m.count), o);
+    o += m.count;
+  }
+  return { kind: ms[0].kind, count: n, pos, nrm, col, ao, capped: ms.some(m => m.capped) };
 }
