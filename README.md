@@ -44,6 +44,12 @@ These work with every mode:
 - **Matter → Changed only**: shows only the voxels the glitches altered from the source. **Change tolerance** sets how big the change must be. **Ghost unchanged** draws the untouched matter faintly around it.
 - **Cut-away** (Display): opens the volume along X, Y, Z or the view, with a position slider and Flip. A View cut follows the camera each time you stop orbiting.
 
+**Atmosphere & lens** (View section) work in every mode, live and in exports and videos:
+
+- **Ambient occlusion** darkens creases and inside corners on Voxels, Surface and Shells. It affects shading only, never exported model colors.
+- **Fog** fades the far side into a fog color: the background by default, or your own color. **Fog start** moves where it begins, from the front of the volume to the back.
+- **Depth of field** blurs what's nearer or farther than the focus. **Focus 0** is the orbit center, so panning moves the focus; negative values focus nearer and positive values farther. It renders the scene twice more (color and depth, then the blur), so it costs some speed.
+
 - Camera controls:
   - Mouse: drag to orbit, right-drag or Shift-drag to pan, wheel to zoom, double-click to reset.
   - Touch: one finger orbits, pinch zooms, two fingers pan, double-tap resets.
@@ -69,7 +75,7 @@ These work with every mode:
 | `engine/worker.js` | Runs passes in a module worker; falls back to the main thread |
 | `render/scene.js` | What shows (threshold, Keep shape, Changed only, Cut-away) and the scene for each Show as mode, incl. the volume and slice atlases |
 | `render/mesh.js` | Voxel faces, sized cubes, wireframe, point cloud, surface nets |
-| `render/view.js` | WebGL1 viewer: lit meshes, lines, raymarched volume, slice planes; orbit / touch, offscreen render |
+| `render/view.js` | WebGL1 viewer: lit meshes with ambient occlusion, lines, raymarched volume, slice planes, fog, depth of field; orbit / touch, offscreen render |
 | `render/models.js` | PLY / OBJ / STL writers |
 | `databender/` | Databender's `engine/` plus `ui/panel.js`, `ui/stack.js`, `ui/record.js`, vendored unchanged (see `databender/VENDOR.json`) |
 | `snicker-ui.js` | Shared themes + export file names |
@@ -107,6 +113,7 @@ SITE_DIR=../snicker02.github.io python3 test/browser_test.py /tmp/shots   # head
 
 ## Changelog
 
+- **1.4.0** — New **Atmosphere & lens** options: **Fog**, **Depth of field** with an adjustable focus, and **Ambient occlusion** for Voxels, Surface and Shells. They work in every mode, in image exports and in turntable videos.
 - **1.3.1** — Fix: Surface and Shells no longer show grey specks when Smooth is above 0.
 - **1.3.0** — **Resolution** now goes up to 256 voxels (was 160) for finer volumes; expect each step up to take longer.
 - **1.2.0** — New **Pre-blur** in Source: smooth the image before it becomes a volume, for softer relief and fewer stray voxels.

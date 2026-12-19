@@ -1,11 +1,11 @@
 // Databender3D — volume glitch engine. An image becomes a voxel volume; Databender's effect modules run on its
 // slices (or on the whole volume as one byte stream); rotate it and run the next pass along the new view axis.
 // MIT License, Copyright (c) 2026 Brad Stefanov (snicker02)
-import { buildVolume, sampleImage, occupancy } from './engine/volume.js?v=1.3.1';
-import { runPass, passSig } from './engine/bend.js?v=1.3.1';
-import { buildScene, MODES, MODEL_FORMATS } from './render/scene.js?v=1.3.1';
-import { createView } from './render/view.js?v=1.3.1';
-import { toPLY, toOBJ, toSTL } from './render/models.js?v=1.3.1';
+import { buildVolume, sampleImage, occupancy } from './engine/volume.js?v=1.4.0';
+import { runPass, passSig } from './engine/bend.js?v=1.4.0';
+import { buildScene, MODES, MODEL_FORMATS } from './render/scene.js?v=1.4.0';
+import { createView } from './render/view.js?v=1.4.0';
+import { toPLY, toOBJ, toSTL } from './render/models.js?v=1.4.0';
 import { buildRack } from './databender/ui/panel.js?v=3.8.1';
 import { createStack } from './databender/ui/stack.js?v=3.8.1';
 import { recordVideo } from './databender/ui/record.js?v=3.8.1';
@@ -13,7 +13,7 @@ import { EFFECTS, GROUPS, randomParams } from './databender/engine/effects.js?v=
 import { makeStep, randomSteps } from './databender/engine/pipeline.js?v=3.8.1';
 import { mulberry32 } from './databender/engine/util.js?v=3.8.1';
 
-export const VERSION = '1.3.1';
+export const VERSION = '1.4.0';
 const APP = 'Databender3D';
 const $ = id => document.getElementById(id);
 const rseed = () => (Math.random() * 4294967296) >>> 0;
@@ -115,6 +115,14 @@ const sections = [
     { id: 'auto', label: 'Auto-rotate', value: false },
     { id: 'spin', label: 'Spin speed', value: 0.25, min: 0.02, max: 1.5, step: 0.01 },
     { id: 'reset', label: 'Reset view', icon: 'reset', run: () => view.reset() },
+    { type: 'group', label: 'Atmosphere & lens' },
+    { id: 'ao', label: 'Ambient occlusion', value: 0.6, min: 0, max: 1, step: 0.01, tip: 'Darken creases and corners where matter crowds in (Voxels, Surface, Shells)' },
+    { id: 'fog', label: 'Fog', value: 0, min: 0, max: 1, step: 0.01, tip: 'Fade the far side of the volume into the fog color' },
+    { id: 'fogStart', label: 'Fog start', value: 0.3, min: 0, max: 1, step: 0.01, tip: 'Where the fog begins: 0 at the front of the volume, 1 at the back' },
+    { id: 'fogBg', label: 'Fog matches background', value: true },
+    { id: 'fogColor', label: 'Fog color', value: '#6b7a8c' },
+    { id: 'dof', label: 'Depth of field', value: 0, min: 0, max: 1, step: 0.01, tip: 'Blur what is nearer or farther than the focus. Turning it on costs two extra render passes.' },
+    { id: 'focus', label: 'Focus', value: 0, min: -1, max: 1, step: 0.01, tip: '0 focuses on the orbit center (pan to move it); below 0 is nearer, above 0 is farther' },
     { type: 'group', label: 'Turntable video' },
     { id: 'recSec', label: 'Seconds', value: 6, min: 1, max: 30, step: 0.5 },
     { id: 'recFps', wide: true, label: 'FPS', value: 30, options: [24, 30, 60] },
@@ -176,7 +184,7 @@ const kit = window.SnickerKit.create({
 });
 window.__kit = kit;
 // long labels get the full row
-for (const c of document.querySelectorAll('.sk-cell')) { const l = c.querySelector('.sk-lab'); if (l && l.textContent.length > 14) c.classList.add('wide'); }
+for (const c of document.querySelectorAll('.sk-cell')) { const l = c.querySelector('.sk-lab'); if (l && l.textContent.length > 12) c.classList.add('wide'); }
 
 const applyBtn = document.createElement('button');
 applyBtn.type = 'button'; applyBtn.id = 'btnApply'; applyBtn.textContent = 'Apply'; applyBtn.hidden = true;
@@ -194,6 +202,7 @@ function onParam(id, v) {
 function syncLook() {
   const g = k => kit.get(k);
   view.bg = g('bg'); view.shade = g('shadeAmt'); view.pt = g('pt'); view.box = g('box'); view.auto = g('auto'); view.spin = g('spin');
+  view.ao = g('ao'); view.fog = g('fog'); view.fogStart = g('fogStart'); view.fogBg = g('fogBg'); view.fogColor = g('fogColor'); view.dof = g('dof'); view.focus = g('focus');
   view.redraw();
 }
 
@@ -388,7 +397,7 @@ function worker() {
   if (!E.workerOk) return null;
   if (E.worker) return E.worker;
   try {
-    const w = new Worker(new URL('./engine/worker.js?v=1.3.1', import.meta.url), { type: 'module' });
+    const w = new Worker(new URL('./engine/worker.js?v=1.4.0', import.meta.url), { type: 'module' });
     w.addEventListener('error', ev => { ev.preventDefault(); if (!w.__ready) { E.workerOk = false; E.worker = null; w.terminate(); if (w.__fail) w.__fail(new Error('worker')); } });
     w.addEventListener('message', ev => { if (ev.data && ev.data.ready) w.__ready = true; });
     E.worker = w; return w;
