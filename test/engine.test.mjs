@@ -1,0 +1,182 @@
+// Engine tests (no browser): node test/engine.test.mjs
+// MIT License, Copyright (c) 2026 Brad Stefanov (snicker02)
+import { buildVolume, sampleImage, occupancy, cloneVolume, fitImage, blurFitted } from '../engine/volume.js?v=1.3.1';
+import { slicer, sliceList, runPass, passSig } from '../engine/bend.js?v=1.3.1';
+import { voxelMesh, pointCloud, surfaceNets } from '../render/mesh.js?v=1.3.1';
+import { toPLY, toOBJ, toSTL } from '../render/models.js?v=1.3.1';
+import { buildScene, clipMask, changedMask, masks, MODES, MODEL_FORMATS } from '../render/scene.js?v=1.3.1';
+import { EFFECT_LIST, randomParams } from '../databender/engine/effects.js?v=3.8.1';
+import { makeStep } from '../databender/engine/pipeline.js?v=3.8.1';
+import { mulberry32 } from '../databender/engine/util.js?v=3.8.1';
+import { readFileSync, readdirSync } from 'node:fs';
+
+let pass = 0, fail = 0;
+const ok = (c, m) => { if (c) pass++; else { fail++; console.log('FAIL:', m); } };
+const img = sampleImage(128, 96);
+const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+// --- image → volume, every shape
+for (const shape of ['extrude', 'stack', 'cylinder', 'sphere']) {
+  const v = buildVolume(img, { shape, res: 48, depth: 0.5, relief: 0.6, cutoff: 0.05 });
+  const occ = occupancy(v, 24), n = occ.reduce((a, b) => a + b, 0);
+  ok(v.rgb.length === v.X * v.Y * v.Z * 3, shape + ': size');
+  ok(n > 50 && n < v.X * v.Y * v.Z, shape + ': has matter and space (' + n + ')');
+}
+const V = buildVolume(img, { shape: 'extrude', res: 40, depth: 0.6, relief: 0.8, cutoff: 0.02 });
+ok(V.X === 40 && V.Y === 30, 'extrude keeps the image shape ' + V.X + '×' + V.Y + '×' + V.Z);
+
+// --- pre-blur: off is a no-op, on smooths (less pixel-to-pixel change) and keeps the mean
+{
+  const F0 = fitImage(img, 64), F1 = blurFitted({ ...F0, rgb: F0.rgb.slice() }, 0), F2 = blurFitted({ ...F0, rgb: F0.rgb.slice() }, 2.5);
+  ok(same(F0.rgb, F1.rgb), 'pre-blur 0 changes nothing');
+  const rough = F => { let t = 0; for (let y = 0; y < F.h; y++) for (let x = 1; x < F.w; x++) t += Math.abs(F.rgb[(y * F.w + x) * 3] - F.rgb[(y * F.w + x - 1) * 3]); return t; };
+  const mean = F => F.rgb.reduce((a, b) => a + b, 0) / F.rgb.length;
+  ok(rough(F2) < rough(F0) * 0.6, 'pre-blur smooths: ' + (rough(F2) / rough(F0)).toFixed(2));
+  ok(Math.abs(mean(F2) - mean(F0)) < 2, 'pre-blur keeps the mean brightness');
+  const a = buildVolume(img, { shape: 'extrude', res: 48, blur: 0 }), b = buildVolume(img, { shape: 'extrude', res: 48, blur: 4 });
+  ok(a.X === b.X && !same(a.rgb, b.rgb), 'pre-blur reaches the volume');
+}
+
+// --- surface colours come from matter at every smoothing level (no grey fallback specks)
+{
+  const Rv = cloneVolume(buildVolume(img, { shape: 'extrude', res: 64, depth: 0.5, relief: 0.7 }));
+  for (let i = 0; i < Rv.rgb.length; i += 3) if (Rv.rgb[i] | Rv.rgb[i + 1] | Rv.rgb[i + 2]) { Rv.rgb[i] = 230; Rv.rgb[i + 1] = 20; Rv.rgb[i + 2] = 20; }
+  const o2 = occupancy(Rv, 24);
+  for (const smooth of [0, 1, 2, 3]) {
+    const m = surfaceNets(Rv, o2, { smooth }); let bad = 0;
+    for (let i = 0; i < m.count; i++) if (m.col[i * 3] !== 230 || m.col[i * 3 + 1] !== 20 || m.col[i * 3 + 2] !== 20) bad++;
+    ok(m.count > 0 && bad === 0, `surface smooth ${smooth}: every vertex takes its colour from matter (${bad} off)`);
+  }
+}
+
+// --- the resolution limit
+{
+  const big = buildVolume(img, { shape: 'extrude', res: 400, depth: 1.5 });
+  ok(big.X === 256 && big.Z <= 256, 'resolution caps at 256: ' + big.X + '×' + big.Y + '×' + big.Z);
+}
+
+// --- slicers are bijections on axis-aligned slicing
+for (const axis of ['x', 'y', 'z']) {
+  const sl = slicer(V, axis), seen = new Uint8Array(V.X * V.Y * V.Z);
+  for (let k = 0; k < sl.N; k++) for (let j = 0; j < sl.H; j++) for (let i = 0; i < sl.W; i++) { const q = sl.map(i, j, k); if (q >= 0) seen[q]++; }
+  ok(seen.every(c => c === 1), axis + ': every voxel exactly once');
+}
+// view slicer: gather covers every voxel
+{
+  const c = Math.cos(0.6), s = Math.sin(0.6);
+  const sl = slicer(V, 'view', { r: [c, 0, -s], u: [0, 1, 0], f: [s, 0, c] }), G = sl.gather();
+  ok(G.start[sl.N] === V.X * V.Y * V.Z, 'view gather covers every voxel');
+}
+ok(JSON.stringify(sliceList(10, 0, 100, 1)) === '[0,1,2,3,4,5,6,7,8,9]', 'slice list full');
+ok(JSON.stringify(sliceList(10, 20, 60, 2)) === '[2,4]', 'slice list range/every');
+
+// --- a pass with no steps (or an identity step) leaves the volume as it is
+const step = (fx, p, seed = 7) => makeStep(fx, p, seed);
+const inv2 = [step('invert', {}), step('invert', {})];
+for (const axis of ['x', 'y', 'z', 'view']) for (const mode of ['slices', 'volume']) {
+  const basis = { r: [Math.cos(0.4), 0, -Math.sin(0.4)], u: [0, 1, 0], f: [Math.sin(0.4), 0, Math.cos(0.4)] };
+  const out = await runPass(V, { axis, basis, mode, steps: inv2, from: 0, to: 100, every: 1 }, V);
+  ok(same(out.rgb, V.rgb), `double invert is identity (${axis}, ${mode})`);
+}
+const inv1 = await runPass(V, { axis: 'z', mode: 'slices', steps: [step('invert', {})], from: 0, to: 100, every: 1 }, V);
+ok(inv1.rgb.every((x, i) => x === 255 - V.rgb[i]), 'invert on every slice inverts every voxel');
+const half = await runPass(V, { axis: 'z', mode: 'slices', steps: [step('invert', {})], from: 0, to: 50, every: 1 }, V);
+let changed = 0; for (let i = 0; i < V.rgb.length; i++) if (half.rgb[i] !== V.rgb[i]) changed++;
+ok(changed > 0 && changed < V.rgb.length, 'slice range limits the pass');
+
+// --- determinism, vary-per-slice, and every effect runs in both modes without throwing
+const noise = [step('noise', { amt: 5 }, 99)];
+const a = await runPass(V, { axis: 'y', mode: 'slices', steps: noise, vary: true }, V), b = await runPass(V, { axis: 'y', mode: 'slices', steps: noise, vary: true }, V);
+ok(same(a.rgb, b.rgb), 'same seed, same result');
+const r = mulberry32(5);
+let ran = 0, threw = [];
+for (const def of EFFECT_LIST) {
+  if (!def.group) continue;
+  for (const mode of ['slices', 'volume']) {
+    try {
+      const out = await runPass(V, { axis: mode === 'volume' ? 'view' : 'x', basis: { r: [1, 0, 0], u: [0, 1, 0], f: [0, 0, -1] }, mode, partner: 3, steps: [step(def.id, randomParams(def, r), 11)] }, V);
+      if (out.rgb.length === V.rgb.length) ran++;
+    } catch (e) { threw.push(def.id + '/' + mode + ': ' + e.message); }
+  }
+}
+ok(!threw.length, 'every effect runs: ' + threw.join('; '));
+console.log(`  ${ran} effect × mode runs`);
+ok(passSig({ axis: 'z', steps: [] }) !== passSig({ axis: 'x', steps: [] }), 'signature sees the axis');
+
+// --- meshing + model files
+const occ = occupancy(V, 24);
+const vm = voxelMesh(V, occ, { gap: 0 }), pc = pointCloud(V, occ), sn = surfaceNets(V, occ, { smooth: 1 });
+ok(vm.count > 0 && vm.count % 3 === 0, 'voxel mesh has triangles ' + vm.count / 3);
+ok(pc.count > 0, 'point cloud ' + pc.count);
+ok(sn.count > 0 && sn.count % 3 === 0, 'surface nets ' + sn.count / 3);
+const finite = m => { for (let i = 0; i < m.count * 3; i++) if (!Number.isFinite(m.pos[i]) || !Number.isFinite(m.nrm ? m.nrm[i] : 0)) return false; return true; };
+ok(finite(vm) && finite(sn) && finite(pc), 'finite positions / normals');
+// closed surface: every edge of the surface-net mesh is shared by exactly two triangles
+{
+  const key = (p, i) => p[i * 3].toFixed(4) + ',' + p[i * 3 + 1].toFixed(4) + ',' + p[i * 3 + 2].toFixed(4);
+  const edges = new Map();
+  for (let t = 0; t < sn.count; t += 3) for (let e = 0; e < 3; e++) {
+    const a1 = key(sn.pos, t + e), b1 = key(sn.pos, t + (e + 1) % 3), k = a1 < b1 ? a1 + '|' + b1 : b1 + '|' + a1;
+    edges.set(k, (edges.get(k) || 0) + 1);
+  }
+  let bad = 0; for (const c of edges.values()) if (c !== 2) bad++;
+  ok(bad <= edges.size * 0.002, 'surface is (nearly) watertight: ' + bad + ' non-manifold edges of ' + edges.size);
+}
+const ply = toPLY(sn), obj = toOBJ(sn), stl = toSTL(sn), plyp = toPLY(pc);
+ok(ply instanceof Uint8Array && new TextDecoder().decode(ply.slice(0, 3)) === 'ply', 'PLY header');
+ok(obj.startsWith('#') && obj.includes('\nf '), 'OBJ faces');
+ok(stl.length === 84 + 50 * (sn.count / 3), 'STL size');
+ok(new TextDecoder().decode(plyp.slice(0, 400)).includes('element face 0'), 'point cloud PLY has no faces');
+
+// --- display scenes: every Show as mode, Changed only, Cut-away
+{
+  const G = await runPass(V, { axis: 'z', mode: 'slices', steps: [step('invert', {})], from: 0, to: 40, every: 1 }, V);
+  const basis = { r: [Math.cos(0.5), 0, -Math.sin(0.5)], u: [0, 1, 0], f: [Math.sin(0.5), 0, Math.cos(0.5)] };
+  for (const { value: mode } of MODES) for (const matter of ['color', 'shape', 'changed']) for (const clipAxis of ['off', 'x', 'view']) {
+    const sc = buildScene(G, V, { mode, thr: 24, matter, srcShape: matter === 'shape' ? occupancy(V, 24) : null, tol: 12, ghostAmt: 0.2,
+      clip: { axis: clipAxis, pos: 0.1, flip: false }, toEye: [0.3, 0.4, 0.86], smooth: 1, cube: { size: 0.7, bright: 0.5, jitter: 0.2 },
+      shells: { count: 3, opacity: 0.3 }, vol: { look: 'smoke', steps: 128, gain: 1 }, slices: { axis: clipAxis === 'view' ? 'view' : 'y', basis, spread: 1.5, step: 2 }, maxTex: 4096 });
+    const tag = `${mode}/${matter}/${clipAxis}`;
+    if (sc.type === 'mesh') {
+      ok(sc.parts.length >= 1 && sc.parts.every(pt => pt.mesh.count >= 0), tag + ': parts');
+      ok(!!MODEL_FORMATS[mode] && (!sc.model || finite(sc.model)), tag + ': model');
+      if (sc.model && sc.model.kind === 'lines') ok(sc.model.count % 2 === 0, tag + ': line pairs');
+      if (matter === 'changed') ok(sc.parts.length === 2 || mode === 'shells' || !sc.parts[0].mesh.count, tag + ': ghost part');
+    } else if (sc.type === 'volume') {
+      ok(sc.atlas && sc.atlas.data.length === sc.atlas.w * sc.atlas.h * 4 && sc.atlas.cols * G.X <= sc.atlas.w, tag + ': volume atlas');
+    } else {
+      ok(sc.count > 0 && sc.quads.length >= sc.count * 30 && sc.atlas.w <= 4096 && sc.atlas.h <= 4096, tag + ': slices ' + sc.count);
+      ok(sc.dims.every(x => x > 0 && Number.isFinite(x)), tag + ': slice extents');
+    }
+  }
+  // cut-away removes about half at pos 0, and flip keeps the other half
+  const c0 = clipMask(V, { axis: 'z', pos: 0 }), c1 = clipMask(V, { axis: 'z', pos: 0, flip: true });
+  let a0 = 0, both = 0; for (let i = 0; i < c0.length; i++) { a0 += c0[i]; if (c0[i] && c1[i]) both++; }
+  ok(Math.abs(a0 / c0.length - 0.5) < 0.1, 'cut at 0 keeps about half: ' + (a0 / c0.length).toFixed(2));
+  ok(both < c0.length * 0.05, 'flip keeps the other side');
+  ok(clipMask(V, { axis: 'off' }) === null, 'cut off: no mask');
+  // changed only: the first 40% of z slices were inverted, so changed voxels are exactly in those slices
+  const ch = changedMask(G, V, 12); let inFront = 0, behind = 0;
+  for (let z = 0, q = 0; z < V.Z; z++) for (let y = 0; y < V.Y; y++) for (let x = 0; x < V.X; x++, q++) if (ch[q]) { if (z >= V.Z - Math.ceil(V.Z * 0.4)) inFront++; else behind++; }
+  ok(inFront > 0 && behind === 0, `changed mask follows the glitched slices (${inFront} / ${behind})`);
+  const M = masks(G, V, { thr: 24, matter: 'changed', tol: 12 });
+  let overlap = 0; for (let i = 0; i < M.occ.length; i++) if (M.occ[i] && M.ghost[i]) overlap++;
+  ok(overlap === 0, 'changed and ghost never overlap');
+  const wire = buildScene(V, V, { mode: 'wire', thr: 24, matter: 'color' }).model;
+  const wply = toPLY(wire), wobj = toOBJ(wire);
+  ok(new TextDecoder().decode(wply.slice(0, 400)).includes('element edge ' + wire.count / 2), 'wire PLY has edges');
+  ok(/\nl \d+ \d+\n/.test(wobj), 'wire OBJ has lines');
+}
+
+// --- every relative import carries a version tag
+const files = ['main.js', ...['engine', 'render'].flatMap(d => readdirSync(new URL('../' + d, import.meta.url)).filter(f => f.endsWith('.js')).map(f => d + '/' + f))];
+const bad = [];
+for (const f of files) {
+  const s = readFileSync(new URL('../' + f, import.meta.url), 'utf8');
+  for (const m of s.matchAll(/(?:from|import)\s*\(?\s*['"](\.{1,2}\/[^'"]+)['"]/g)) if (!/\?v=\d+\.\d+\.\d+$/.test(m[1])) bad.push(f + ': ' + m[1]);
+  for (const m of s.matchAll(/new URL\(['"](\.{1,2}\/[^'"]+)['"]/g)) if (!/\?v=\d+\.\d+\.\d+$/.test(m[1])) bad.push(f + ': ' + m[1]);
+}
+ok(!bad.length, 'version-tagged imports: ' + bad.join(', '));
+
+console.log(`${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

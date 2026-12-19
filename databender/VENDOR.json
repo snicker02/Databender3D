@@ -1,0 +1,24 @@
+{
+ "from": "https://github.com/snicker02/Databender",
+ "version": "3.8.1",
+ "commit": "65d48e72b00dcd8b38b00ec49a56b55b136795d1",
+ "files": [
+  "engine/anim.js",
+  "engine/art.js",
+  "engine/audio.js",
+  "engine/bmp.js",
+  "engine/combine.js",
+  "engine/effects.js",
+  "engine/gif.js",
+  "engine/glitch.js",
+  "engine/jpeg.js",
+  "engine/mask.js",
+  "engine/mosh.js",
+  "engine/mux.js",
+  "engine/pipeline.js",
+  "engine/util.js",
+  "ui/panel.js",
+  "ui/stack.js",
+  "ui/record.js"
+ ]
+}
