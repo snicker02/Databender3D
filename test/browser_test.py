@@ -58,7 +58,7 @@ with sync_playwright() as p:
     ctx = b.new_context(viewport={'width': 1440, 'height': 900}, accept_downloads=True)
     pg = ctx.new_page(); errors = []; setup(pg, errors)
     pg.add_init_script("try { localStorage.clear() } catch (e) {}")
-    pg.goto(URL); settle(pg)
+    pg.goto(URL); settle(pg); pg.evaluate("__kit.setLevel('full')"); pg.wait_for_timeout(200)
     D = "window.__db3d"
     ok(pg.evaluate("document.querySelectorAll('.fx').length") >= 60, 'effect cards generated: %d' % pg.evaluate("document.querySelectorAll('.fx').length"))
     ok(pg.evaluate("document.querySelectorAll('.sk-rail .sk-ri').length") >= 15, 'rail sections')
@@ -216,7 +216,7 @@ with sync_playwright() as p:
     for (w, h, name) in [(390, 844, 'portrait'), (844, 390, 'landscape')]:
         ctx = b.new_context(viewport={'width': w, 'height': h}, has_touch=True, is_mobile=True, device_scale_factor=2)
         pg = ctx.new_page(); errors = []; setup(pg, errors)
-        pg.goto(URL); settle(pg)
+        pg.goto(URL); settle(pg); pg.evaluate("__kit.setLevel('full')"); pg.wait_for_timeout(200)
         ok(pg.evaluate("document.body.classList.contains('tabbed')"), name + ': tabbed layout')
         vb = pg.evaluate("(() => { const r = document.getElementById('gl').getBoundingClientRect(); return [r.width, r.height]; })()")
         ok(vb[0] > 150 and vb[1] > 150, name + ': docked view %s' % vb)
@@ -241,7 +241,7 @@ with sync_playwright() as p:
         ctx = b.new_context(viewport={'width': 1280, 'height': 800})
         pg = ctx.new_page(); errors = []; setup(pg, errors)
         pg.add_init_script("t => { try { localStorage.setItem('snicker02.theme', t) } catch (e) {} }".replace('t =>', '(t =>') + ")('" + theme + "')")
-        pg.goto(URL); settle(pg)
+        pg.goto(URL); settle(pg); pg.evaluate("__kit.setLevel('full')"); pg.wait_for_timeout(200)
         ok(not errors, theme + ': console clean %s' % errors[:3])
         if theme in ('light', 'grey'):
             open_sec(pg, 'passes'); pg.screenshot(path=f'{SHOTS}/06-theme-{theme}.png')

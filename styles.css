@@ -14,8 +14,8 @@ body:not(.sk) #viewer{height:100vh}
 
 /* ---------- view ---------- */
 .viewer{position:absolute;inset:0;overflow:hidden;background:#0b0d11}
-.viewer canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
-.viewer canvas:active{cursor:grabbing}
+.viewer > canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+.viewer > canvas:active{cursor:grabbing}
 .hud{position:absolute;left:10px;top:8px;font-family:var(--mono);font-size:11px;line-height:1.5;color:var(--ink);
   text-shadow:0 1px 2px #000,0 0 6px #000;pointer-events:none;white-space:pre;max-width:calc(100% - 20px);overflow:hidden;text-overflow:ellipsis}
 .hud b{color:var(--cyan);font-weight:600}
@@ -108,3 +108,17 @@ body.tabbed .stack{max-height:none}
   .stack .st button:not([class*="sk-"]){min-height:34px;min-width:34px}
   .fx select{min-height:36px}
 }
+
+/* ---------- the controls on the picture (ui/onpicture.js, css/simple.css) ---------- */
+.sb-start{display:none}
+body.sk-simple .sb-start:not([hidden]){position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:11;display:grid;gap:14px;justify-items:center;padding:20px 22px;border-radius:16px;background:#17181cf0;border:1px solid #2d2f36;color:#e4e5ea;font:600 17px var(--sk-font);white-space:nowrap}
+.sb-start div{display:flex;gap:8px}
+.sk .sb-start button{min-height:42px;padding:0 16px;border:1px solid #2d2f36;border-radius:10px;background:#212228;color:#e4e5ea;font:600 14px var(--sk-font)}
+.sk .sb-start .go{background:var(--sk-accent);color:var(--sk-accent-ink);border-color:transparent}
+.sb-wait{position:absolute;left:50%;top:16px;transform:translateX(-50%);z-index:33;padding:9px 16px;border-radius:10px;background:#17181cf0;border:1px solid #2d2f36;color:#e4e5ea;font:600 14px var(--sk-font);pointer-events:none}
+.sb-gap{height:0;margin:14px 0 0!important}
+.sb-t canvas{display:block;width:100%;height:auto;aspect-ratio:8/5;background:#000}
+.sk .sb-bar button,.sk .sb-full button,.sk .sb-start button{text-transform:none;letter-spacing:0}
+body.sk-simple .busy,body.sk-mysetup .busy{bottom:calc(86px + env(safe-area-inset-bottom))}
+@media (max-width:760px) and (orientation:portrait){body.sk-simple .busy,body.sk-mysetup .busy{bottom:calc(94px + env(safe-area-inset-bottom))} .sk .sb-b{font-size:10.5px}}
+@media (max-height:500px) and (orientation:landscape){body.sk-simple .busy,body.sk-mysetup .busy{bottom:62px}}

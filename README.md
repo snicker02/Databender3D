@@ -4,6 +4,16 @@
 
 Live: https://snicker02.github.io/Databender3D/
 
+## Simple, My setup, Full
+
+Three buttons in the top bar set how much you see. They only show and hide things: your picture never changes.
+
+- **Simple** (opens first) — **Photo**, **Looks**, **More like this**, **Evolve**, **Surprise me** and **Spin** under the picture, with **Reset view** once you've turned it; Save, Undo / Redo, Theme, Shelf, Fullscreen and Help above it.
+- **My setup** — starts as a copy of Simple. Tick what else you want: single effects, the passes, the view settings…
+- **Full** — everything.
+
+**Looks** are ready-made volumes, shown as pictures. With your own photo loaded, every picture is redrawn from it. A look is ordinary settings, passes and steps, so in Full you can take it apart. **More like this** shows eight changed copies to pick from, again and again; in Full it is the **Mutation grid** (Steps section) with a size and a strength. The camera moves so that each new look fits, unless you zoomed or moved it yourself.
+
 ## How it works
 
 1. **Source** builds a voxel volume from an image (a built-in sample until you load one):
@@ -72,6 +82,12 @@ These work with every mode:
 | `index.html`, `main.js`, `styles.css` | App and UI (snicker-kit sections, passes, steps, export) |
 | `engine/volume.js` | Image → voxel volume, matter test |
 | `engine/bend.js` | Slicing (X / Y / Z / view axis), BMP encode → Databender steps → decode, Volume mode |
+| `engine/looks.js`, `engine/evolve.js` | The looks, changed copies of one, brand-new ones |
+| `engine/look.js`, `engine/preview.js` | A whole look made at once (volume, passes, scene) and where to put the camera; the worker that makes them for the gallery and grid |
+| `engine/sample.js` | The built-in picture |
+| `ui/`, `css/simple.css` | The controls on the picture, the gallery, the mutation grid and their workers |
+| `kit/` | Databender3D's own copy of snicker-kit, with the Simple / My setup / Full setups |
+| `thumbs/` | The gallery's pictures, made by `python3 tools/thumbs.py` (run it after adding a look) |
 | `engine/worker.js` | Runs passes in a module worker; falls back to the main thread |
 | `render/scene.js` | What shows (threshold, Keep shape, Changed only, Cut-away) and the scene for each Show as mode, incl. the volume and slice atlases |
 | `render/mesh.js` | Voxel faces, sized cubes, wireframe, point cloud, surface nets |
@@ -113,6 +129,7 @@ SITE_DIR=../snicker02.github.io python3 test/browser_test.py /tmp/shots   # head
 
 ## Changelog
 
+- **1.5.0** — **Simple, My setup and Full**: a plain view with a handful of buttons, one you put together yourself, and everything. New: 26 ready-made **Looks** shown as pictures of your own photo, **More like this**, **Evolve**, **Surprise me**, **Spin** and a new built-in picture.
 - **1.4.0** — New **Atmosphere & lens** options: **Fog**, **Depth of field** with an adjustable focus, and **Ambient occlusion** for Voxels, Surface and Shells. They work in every mode, in image exports and in turntable videos.
 - **1.3.1** — Fix: Surface and Shells no longer show grey specks when Smooth is above 0.
 - **1.3.0** — **Resolution** now goes up to 256 voxels (was 160) for finer volumes; expect each step up to take longer.
