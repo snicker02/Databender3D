@@ -3,7 +3,7 @@
 // MIT License, Copyright (c) 2026 Brad Stefanov (snicker02)
 import { EFFECTS, randomParams } from '../databender/engine/effects.js?v=3.8.1';
 import { makeStep, cloneSteps } from '../databender/engine/pipeline.js?v=3.8.1';
-import { VALUES, DISPLAY, PASS } from './looks.js?v=1.5.0';
+import { VALUES, DISPLAY, PASS } from './looks.js?v=1.6.0';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), fit = (q, v) => { const st = q.step || 1; return +clamp(Math.round((v - q.min) / st) * st + q.min, q.min, q.max).toFixed(4); };
 

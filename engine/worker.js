@@ -2,7 +2,7 @@
 // in:  { id, vol: {X,Y,Z,rgb}, src: {X,Y,Z,rgb} | null, pass }
 // out: { id, progress: [done, total] } … then { id, vol } (rgb transferred) or { id, error }
 // MIT License, Copyright (c) 2026 Brad Stefanov (snicker02)
-import { runPass } from './bend.js?v=1.5.0';
+import { runPass } from './bend.js?v=1.6.0';
 
 self.onmessage = async e => {
   const { id, vol, src, pass } = e.data;

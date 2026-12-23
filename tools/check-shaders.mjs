@@ -1,7 +1,7 @@
 // Writes the viewer's GLSL ES 1.0 shaders to a temp folder and runs glslangValidator on each.
 //   node tools/check-shaders.mjs
 // MIT License, Copyright (c) 2026 Brad Stefanov (snicker02)
-import { SHADERS } from '../render/view.js?v=1.5.0';
+import { SHADERS } from '../render/view.js?v=1.6.0';
 import { writeFileSync, mkdtempSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';

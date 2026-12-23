@@ -8,7 +8,7 @@ Live: https://snicker02.github.io/Databender3D/
 
 Three buttons in the top bar set how much you see. They only show and hide things: your picture never changes.
 
-- **Simple** (opens first) — **Photo**, **Looks**, **More like this**, **Evolve**, **Surprise me** and **Spin** under the picture, with **Reset view** once you've turned it; Save, Undo / Redo, Theme, Shelf, Fullscreen and Help above it.
+- **Simple** (opens first) — **Photo**, **Looks**, **More like this**, **Evolve**, **Surprise me**, **Apply** (the picture becomes your photo; Photo → Original photo goes back) and **Spin** under the picture, with **Reset view** once you've turned it; Save, Undo / Redo, Theme, Shelf, Fullscreen and Help above it.
 - **My setup** — starts as a copy of Simple. Tick what else you want: single effects, the passes, the view settings…
 - **Full** — everything.
 
@@ -129,6 +129,7 @@ SITE_DIR=../snicker02.github.io python3 test/browser_test.py /tmp/shots   # head
 
 ## Changelog
 
+- **1.6.0** — New **Apply** button: what you see becomes your photo and stands there as a new volume, so you can glitch it again from a new angle, as often as you like. **Original photo** (under Photo) goes back to the one you started from, and Undo now covers changes of photo too.
 - **1.5.0** — **Simple, My setup and Full**: a plain view with a handful of buttons, one you put together yourself, and everything. New: 26 ready-made **Looks** shown as pictures of your own photo, **More like this**, **Evolve**, **Surprise me**, **Spin** and a new built-in picture.
 - **1.4.0** — New **Atmosphere & lens** options: **Fog**, **Depth of field** with an adjustable focus, and **Ambient occlusion** for Voxels, Surface and Shells. They work in every mode, in image exports and in turntable videos.
 - **1.3.1** — Fix: Surface and Shells no longer show grey specks when Smooth is above 0.

@@ -246,6 +246,12 @@ with sync_playwright() as p:
         if theme in ('light', 'grey'):
             open_sec(pg, 'passes'); pg.screenshot(path=f'{SHOTS}/06-theme-{theme}.png')
         ctx.close()
+    # Apply: what you see becomes the photo; Undo, Redo and Original photo
+    ctx = b.new_context(viewport={'width': 1280, 'height': 800}); pg = ctx.new_page(); errors = []; setup(pg, errors); pg.goto(URL); settle(pg); pg.evaluate("__kit.setLevel('simple')")
+    P = "__db3d.E.photo."; tap = lambda t: (pg.locator('.sb-b', has_text=t).click(), pg.wait_for_timeout(300), pg.wait_for_function("document.querySelector('.sb-wait').hidden"), settle(pg)); one = pg.evaluate(P + 'id')
+    tap('Apply'); two = pg.evaluate(P + 'id'); ok(two != one and pg.evaluate(P + 'first.id') == one, 'Apply makes a photo'); tap('Apply'); ok(pg.evaluate(P + 'first.id') == one, 'and remembers the first one')
+    pg.locator('.sk-tb[title^=Undo]').click(); settle(pg); ok(pg.evaluate(P + 'id') == two, 'undo'); pg.locator('.sk-tb[title^=Redo]').click(); settle(pg)
+    pg.locator('.sb-strip button', has_text='Original photo').click(); pg.wait_for_timeout(300); settle(pg); ok(pg.evaluate(P + 'id') == one and not pg.is_visible('.sb-strip'), 'original photo'); ok(not errors, 'Apply: console clean %s' % errors[:3]); ctx.close()
     b.close()
 
 print(f'{passed} passed, {failed} failed')
