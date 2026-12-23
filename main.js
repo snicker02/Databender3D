@@ -1,19 +1,22 @@
 // Databender3D — volume glitch engine. An image becomes a voxel volume; Databender's effect modules run on its
 // slices (or on the whole volume as one byte stream); rotate it and run the next pass along the new view axis.
 // MIT License, Copyright (c) 2026 Brad Stefanov (snicker02)
-import { buildVolume, sampleImage, occupancy } from './engine/volume.js?v=1.4.0';
-import { runPass, passSig } from './engine/bend.js?v=1.4.0';
-import { buildScene, MODES, MODEL_FORMATS } from './render/scene.js?v=1.4.0';
-import { createView } from './render/view.js?v=1.4.0';
-import { toPLY, toOBJ, toSTL } from './render/models.js?v=1.4.0';
+import { buildVolume, occupancy } from './engine/volume.js?v=1.5.0';
+import { runPass, passSig } from './engine/bend.js?v=1.5.0';
+import { buildScene, MODES, MODEL_FORMATS } from './render/scene.js?v=1.5.0';
+import { createView } from './render/view.js?v=1.5.0';
+import { toPLY, toOBJ, toSTL } from './render/models.js?v=1.5.0';
 import { buildRack } from './databender/ui/panel.js?v=3.8.1';
 import { createStack } from './databender/ui/stack.js?v=3.8.1';
 import { recordVideo } from './databender/ui/record.js?v=3.8.1';
 import { EFFECTS, GROUPS, randomParams } from './databender/engine/effects.js?v=3.8.1';
 import { makeStep, randomSteps } from './databender/engine/pipeline.js?v=3.8.1';
 import { mulberry32 } from './databender/engine/util.js?v=3.8.1';
+import { OnPicture } from './ui/onpicture.js?v=1.5.0';
+import { samplePicture } from './engine/sample.js?v=1.5.0';
+import { lookNames } from './engine/looks.js?v=1.5.0';
 
-export const VERSION = '1.4.0';
+export const VERSION = '1.5.0';
 const APP = 'Databender3D';
 const $ = id => document.getElementById(id);
 const rseed = () => (Math.random() * 4294967296) >>> 0;
@@ -39,8 +42,25 @@ const canvas = $('gl');
 const view = createView(canvas, {
   onDraw: () => { if (cur().axis === 'view') hud(); },
   // a cut along the view axis follows the camera: re-cut when an orbit ends (or while auto-rotate turns it)
-  onCameraEnd: () => { if (S.d.clipAxis === 'view') remeshSoon(); },
+  onCameraEnd: () => { pic.moved(); if (S.d.clipAxis === 'view') remeshSoon(); },
   onCamera: () => { if (view.auto && S.d.clipAxis === 'view') remeshSoon(400); },
+});
+// ---------- the controls on the picture (ui/onpicture.js) ----------
+const pic = new OnPicture({
+  view, version: VERSION, toast: m => kit.toast(m), image: () => { if (!E.img) { E.img = samplePicture(480, 320); E.builtIn = true; } return E.img; }, builtIn: () => !!E.builtIn, ready: () => !view.lost && glOk && !E.recording,
+  state: () => { const v = { ...kit.values }; delete v.confirm; return JSON.parse(JSON.stringify({ v, s: S })); },
+  // what engine/look.js needs to make a look, and what render/view.js needs to draw it small
+  job: o => ({ src: srcOpts(k => o.v[k]), passes: JSON.parse(JSON.stringify(o.s.passes)), scene: sceneOpts(k => o.v[k], o.s.d, o.s.passes[Math.min(o.s.cur, o.s.passes.length - 1)]) }),
+  seenAs: o => ({ bg: o.v.bg, shade: o.v.shadeAmt, pt: o.v.pt, ao: o.v.ao, fog: o.v.fog, fogStart: o.v.fogStart, fogBg: o.v.fogBg, fogColor: o.v.fogColor, dof: o.v.dof, focus: o.v.focus }),
+  // made: the finished volumes, when they were already made beside the page
+  adopt(o, made) {
+    clearTimeout(commitT); commit(); E.restoring = true;
+    try { const { auto, spin, ...v } = o.v; kit.setAll(v, { nocommit: true }); } finally { E.restoring = false; }
+    S = JSON.parse(JSON.stringify(o.s)); editIdx = -1; E.pending = false;
+    if (made) { if (E.running) { killWorker(); E.running = false; busy(false); } E.srcVol = made.src; E.srcSig = srcSig(); E.vols = made.vols; E.sigs = S.passes.map(passSig); E.shapeSig = ''; }
+    syncLook(); kit.rebuild('passes'); kit.rebuild('display'); renderSteps(); syncEditing(); commit(); applyNow();
+  },
+  spin(on) { if (on === undefined) return kit.get('auto'); kit.set('auto', on); onParam('auto', on); },
 });
 const glOk = view.init();
 if (!glOk) $('nogl').hidden = false;
@@ -152,8 +172,34 @@ function restore(s) {
   syncLook(); kit.rebuild('passes'); kit.rebuild('display'); renderSteps(); syncEditing(); applyNow();
 }
 
+// what each setup shows: every effect is one item, and so is each row of buttons
+for (const n of document.querySelectorAll('#fxRack .fx')) { n.dataset.item = 'fx.' + n.dataset.fx; n.dataset.itemLabel = n.querySelector('.fxname').textContent; }
+{ const name = (n, id, label) => { n.dataset.item = id; n.dataset.itemLabel = label; }; name($('stack'), 'stack', 'List of steps'); name($('bRandSteps').parentElement, 'steps.random', 'Random steps, Clear'); }
+const B = pic.btn, onPic = 'On the picture';
+const levels = {
+  simple: ['top.undo', 'top.export', 'bar.photo', 'bar.looks', 'bar.more', 'bar.evolve', 'bar.surprise', 'bar.spin', 'bar.view', 'hint'],
+  labels: { export: 'Save' },
+  save: () => { const r = Math.min(2, 2560 / Math.max(canvas.width, canvas.height)); exportImage({ w: Math.round(canvas.width * r), h: Math.round(canvas.height * r), ext: 'png', mime: 'image/png' }); },
+  items: [
+    { id: 'bar.photo', label: 'Photo', group: onPic, tip: 'Use your own photo', els: [B.photo] },
+    { id: 'bar.looks', label: 'Looks', group: onPic, tip: 'Every look as a picture', els: [B.looks] },
+    { id: 'bar.more', label: 'More like this', group: onPic, tip: 'Eight variations to pick from', els: [B.more] },
+    { id: 'bar.evolve', label: 'Evolve', group: onPic, tip: 'Change it a little', els: [B.evolve] },
+    { id: 'bar.surprise', label: 'Surprise me', group: onPic, tip: 'A brand-new look', els: [B.surprise] },
+    { id: 'bar.spin', label: 'Spin', group: onPic, tip: 'Turn it slowly', els: [B.spin] },
+    { id: 'bar.view', label: 'Reset view', group: onPic, tip: 'Shows once you have moved', els: [B.view] },
+    { id: 'hint', label: 'Mouse and touch hint', group: onPic, els: [$('hint')] },
+    { id: 'hud', label: 'Size and pass', group: onPic, tip: 'In the corner', els: [$('hud')] },
+  ],
+  note: false,   // every look sets dozens of values: "hidden in use" would always be on
+  onChange: () => { if (E.pending && !kit.itemShown('confirm')) applyNow(); },
+};
+// without the Apply switch in sight nothing may wait for it
+const waits = () => kit.get('confirm') && kit.itemShown('confirm');
+
 const kit = window.SnickerKit.create({
-  app: APP, version: VERSION, viewer: $('viewer'), sections, presets: false,
+  app: APP, version: VERSION, viewer: $('viewer'), sections, levels,
+  presets: lookNames().map(n => ({ name: n, run: () => pic.pick(n) })), presetFiles: false,
   history: {
     undo: () => { commit(); if (H.i > 0) restore(H.list[--H.i]); kit.syncHistory(); },
     redo: () => { if (H.i < H.list.length - 1) restore(H.list[++H.i]); kit.syncHistory(); },
@@ -208,7 +254,7 @@ function syncLook() {
 
 // ------------------------------------------------------------------ confirm mode
 function request() {
-  if (kit.get('confirm')) { E.pending = true; syncApply(); return; }
+  if (waits()) { E.pending = true; syncApply(); return; }
   recompute();
 }
 function applyNow() { E.pending = false; syncApply(); recompute(); }
@@ -220,8 +266,10 @@ addEventListener('keydown', e => {
 });
 addEventListener('keydown', e => {
   const t = e.target; if (e.ctrlKey || e.metaKey || e.altKey || (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && !/^(range|checkbox|radio)$/.test(t.type))) return;
-  if (e.key === 'r' || e.key === 'R') { e.preventDefault(); randomStepsNow(); }
-  else if (e.key === 'n' || e.key === 'N') { e.preventDefault(); newViewPass(); }
+  if (pic.open()) return;
+  const simple = document.body.classList.contains('sk-simple');
+  if (e.key === 'r' || e.key === 'R') { e.preventDefault(); simple ? pic.surprise() : randomStepsNow(); }
+  else if (!simple && (e.key === 'n' || e.key === 'N')) { e.preventDefault(); newViewPass(); }
 });
 
 // ------------------------------------------------------------------ steps / passes
@@ -237,6 +285,8 @@ function randomStepsNow() {
   editIdx = -1; syncEditing(); renderSteps(); commit(); applyNow();
 }
 $('bRandSteps').addEventListener('click', randomStepsNow);
+$('bLooks').addEventListener('click', () => pic.openLooks());
+$('bGrid').addEventListener('click', () => pic.openGrid(false));
 $('bClearSteps').addEventListener('click', () => { if (!cur().steps.length) return; cur().steps = []; editIdx = -1; syncEditing(); renderSteps(); commit(); applyNow(); });
 
 function syncEditing() {
@@ -370,7 +420,7 @@ async function loadFile(file) {
     const s = Math.min(1, 1024 / Math.max(bmp.width, bmp.height)), w = Math.max(1, Math.round(bmp.width * s)), h = Math.max(1, Math.round(bmp.height * s));
     const c = document.createElement('canvas'); c.width = w; c.height = h;
     const g = c.getContext('2d'); g.drawImage(bmp, 0, 0, w, h);
-    E.img = g.getImageData(0, 0, w, h); E.imgName = file.name || 'image'; E.srcSig = '';
+    E.builtIn = false; pic.loaded(); E.img = g.getImageData(0, 0, w, h); E.imgName = file.name || 'image'; E.srcSig = '';
     applyNow(); kit.toast('Loaded ' + E.imgName);
   } catch (e) { kit.toast('Could not read that image'); }
 }
@@ -389,15 +439,15 @@ if (window.SnickerShelf) {
 }
 
 // ------------------------------------------------------------------ compute
-const srcOpts = () => ({ shape: kit.get('shape'), res: kit.get('res'), depth: kit.get('depth'), relief: kit.get('relief'), blur: kit.get('blur'), cutoff: kit.get('cutoff'),
-  from: kit.get('from'), invert: kit.get('invert'), lut: kit.get('grad') ? window.SnickerKit.gradLut(kit.get('grad'), 256) : null });
+const srcOpts = (g = k => kit.get(k)) => ({ shape: g('shape'), res: g('res'), depth: g('depth'), relief: g('relief'), blur: g('blur'), cutoff: g('cutoff'),
+  from: g('from'), invert: g('invert'), lut: g('grad') ? window.SnickerKit.gradLut(g('grad'), 256) : null });
 const srcSig = () => JSON.stringify([E.imgName, E.img ? E.img.width + 'x' + E.img.height : 0, kit.get('shape'), kit.get('res'), kit.get('depth'), kit.get('relief'), kit.get('blur'), kit.get('cutoff'), kit.get('from'), kit.get('invert'), kit.get('grad')]);
 
 function worker() {
   if (!E.workerOk) return null;
   if (E.worker) return E.worker;
   try {
-    const w = new Worker(new URL('./engine/worker.js?v=1.4.0', import.meta.url), { type: 'module' });
+    const w = new Worker(new URL('./engine/worker.js?v=1.5.0', import.meta.url), { type: 'module' });
     w.addEventListener('error', ev => { ev.preventDefault(); if (!w.__ready) { E.workerOk = false; E.worker = null; w.terminate(); if (w.__fail) w.__fail(new Error('worker')); } });
     w.addEventListener('message', ev => { if (ev.data && ev.data.ready) w.__ready = true; });
     E.worker = w; return w;
@@ -431,7 +481,7 @@ $('busyX').addEventListener('click', () => { if (E.recording) { E.recording.canc
 
 async function recompute() {
   const job = ++E.job;
-  if (!E.img) E.img = sampleImage(256, 256);
+  if (!E.img) { E.img = samplePicture(480, 320); E.builtIn = true; }
   const ss = srcSig();
   if (ss !== E.srcSig || !E.srcVol) {
     E.srcVol = buildVolume(E.img, srcOpts()); E.srcSig = ss; E.vols = []; E.sigs = []; E.shapeSig = '';
@@ -476,25 +526,27 @@ function shownVol() {
   for (let i = n - 1; i >= 0; i--) if (E.vols[i]) return E.vols[i];
   return E.srcVol;
 }
+// settings for buildScene
+function sceneOpts(g, d, p) {
+  const B = view.basis();
+  return { mode: g('render'), thr: g('thr'), matter: g('matter'), tol: d.tol, ghostAmt: d.ghost,
+    clip: { axis: d.clipAxis, pos: d.clipPos, flip: d.clipFlip }, toEye: [-B.f[0], -B.f[1], -B.f[2]],
+    smooth: d.smooth, cube: { size: d.cubeSize, bright: d.cubeBright, jitter: d.jitter }, shells: { count: d.shellCount, opacity: d.shellOpacity },
+    vol: { look: d.look, steps: d.steps, gain: d.gain }, slices: { axis: p.axis, basis: p.basis, spread: d.spread, step: d.sliceStep }, maxTex: view.maxTex };
+}
 function remesh() {
   clearTimeout(remeshT);
   const v = shownVol(); if (!v || !glOk) { hud(); return; }
-  const thr = kit.get('thr'), d = S.d, p = cur(), mode = kit.get('render');
+  const thr = kit.get('thr');
   let shape = null;
   if (kit.get('matter') === 'shape') {
     const sig = E.srcSig + '|' + thr;
     if (E.shapeSig !== sig) { E.shape = occupancy(E.srcVol, thr); E.shapeSig = sig; }
     shape = E.shape;
   }
-  const B = view.basis();
-  const sc = buildScene(v, E.srcVol, {
-    mode, thr, matter: kit.get('matter'), srcShape: shape, tol: d.tol, ghostAmt: d.ghost,
-    clip: { axis: d.clipAxis, pos: d.clipPos, flip: d.clipFlip }, toEye: [-B.f[0], -B.f[1], -B.f[2]],
-    smooth: d.smooth, cube: { size: d.cubeSize, bright: d.cubeBright, jitter: d.jitter }, shells: { count: d.shellCount, opacity: d.shellOpacity },
-    vol: { look: d.look, steps: d.steps, gain: d.gain }, slices: { axis: p.axis, basis: p.basis, spread: d.spread, step: d.sliceStep }, maxTex: view.maxTex,
-  });
+  const sc = buildScene(v, E.srcVol, { ...sceneOpts(k => kit.get(k), S.d, cur()), srcShape: shape });
   E.scene = sc; E.mesh = sc.model; E.dims = sc.dims; E.meshInfo = sc.info;
-  view.upload(sc);
+  view.upload(sc); pic.shown(sc, v, thr);
   hud();
 }
 let remeshT = 0;
@@ -564,4 +616,4 @@ syncLook(); renderSteps(); syncEditing();
 view.start();
 applyNow();
 commit();
-window.__db3d = { E, get S() { return S; }, view, kit, recompute, applyNow, loadFile, loadRecipe, VERSION };
+window.__db3d = { E, get S() { return S; }, view, kit, pic, recompute, applyNow, loadFile, loadRecipe, VERSION };

@@ -12,7 +12,7 @@
 import { runSteps } from '../databender/engine/pipeline.js?v=3.8.1';
 import { mixSeed } from '../databender/engine/util.js?v=3.8.1';
 import { BMP_HEADER, geom } from '../databender/engine/bmp.js?v=3.8.1';
-import { clamp } from './volume.js?v=1.4.0';
+import { clamp } from './volume.js?v=1.5.0';
 
 const norm3 = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 

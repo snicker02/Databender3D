@@ -229,11 +229,14 @@ export function createView(canvas, hooks = {}) {
       G.tex = texture(sc.atlas, false); G.quads = buf(sc.quads.subarray(0, sc.count * 30)); G.qn = sc.count * 6;
       G.frames = sc.frames.count ? meshGPU(sc.frames, 0.12) : null;
     }
+    setBox(sc); V.dirty = true;
+  }
+  function setBox(sc) {
+    const gl = V.gl;
     const [X, Y, Z] = sc.type === 'volume' ? [sc.vol.X / 2, sc.vol.Y / 2, sc.vol.Z / 2] : sc.dims.map(d => d / 2), c = [[-X, -Y, -Z], [X, -Y, -Z], [X, Y, -Z], [-X, Y, -Z], [-X, -Y, Z], [X, -Y, Z], [X, Y, Z], [-X, Y, Z]];
     const E = [0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7], a = new Float32Array(E.length * 3);
     E.forEach((i, k) => a.set(c[i], k * 3)); boxN = E.length;
     gl.bindBuffer(gl.ARRAY_BUFFER, boxBuf); gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW);
-    V.dirty = true;
   }
 
   /** Camera basis in world (= voxel) space: right, up, forward (from the eye into the scene), and the eye. */
@@ -438,7 +441,7 @@ export function createView(canvas, hooks = {}) {
     clearTimeout(wheelT); wheelT = setTimeout(() => { if (hooks.onCameraEnd) hooks.onCameraEnd(); }, 200);
   }, { passive: false });
 
-  function reset() { V.az = DEF.az; V.el = DEF.el; V.dist = DEF.dist; V.target = [0, 0, 0]; V.dirty = true; if (hooks.onCamera) hooks.onCamera(); if (hooks.onCameraEnd) hooks.onCameraEnd(); }
+  function reset() { const o = V.home || DEF; V.az = o.az; V.el = o.el; V.dist = o.dist; V.target = [...(o.target || [0, 0, 0])]; V.dirty = true; if (hooks.onCamera) hooks.onCamera(); if (hooks.onCameraEnd) hooks.onCameraEnd(); }
 
   /** Render at w × h into a 2D canvas (supersampled up to o.ss, default 2×). Returns the canvas, or null without WebGL. */
   function renderTo(w, h, o = {}) {
@@ -473,7 +476,15 @@ export function createView(canvas, hooks = {}) {
     return out;
   }
 
-  V.init = init; V.upload = upload; V.basis = basis; V.reset = reset; V.renderTo = renderTo; V.fit = fit;
+  /** Another scene, seen with other settings (o: az, el, bg, fog …), drawn once at w × h. What is on screen stays. */
+  function still(sc, w, h, o = {}) {
+    if (!V.gl || V.lost) return null;
+    const was = { scene: V.scene, dims: V.dims }, g = G; for (const k in o) was[k] = V[k];
+    try { G = null; upload(sc); Object.assign(V, o); return renderTo(w, h, { box: false, ss: 1.5 }); } finally { free(); G = g; Object.assign(V, was); if (was.scene) setBox(was.scene); V.dirty = true; }
+  }
+
+  V.aspect = () => canvas.clientWidth / Math.max(1, canvas.clientHeight);
+  V.still = still; V.init = init; V.upload = upload; V.basis = basis; V.reset = reset; V.renderTo = renderTo; V.fit = fit;
   V.start = () => { if (!V.raf) V.raf = requestAnimationFrame(frame); };
   V.stop = () => { cancelAnimationFrame(V.raf); V.raf = 0; };
   V.redraw = () => { V.dirty = true; };

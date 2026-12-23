@@ -1,10 +1,10 @@
 // Engine tests (no browser): node test/engine.test.mjs
 // MIT License, Copyright (c) 2026 Brad Stefanov (snicker02)
-import { buildVolume, sampleImage, occupancy, cloneVolume, fitImage, blurFitted } from '../engine/volume.js?v=1.4.0';
-import { slicer, sliceList, runPass, passSig } from '../engine/bend.js?v=1.4.0';
-import { voxelMesh, pointCloud, surfaceNets, mergeMeshes } from '../render/mesh.js?v=1.4.0';
-import { toPLY, toOBJ, toSTL } from '../render/models.js?v=1.4.0';
-import { buildScene, clipMask, changedMask, masks, MODES, MODEL_FORMATS } from '../render/scene.js?v=1.4.0';
+import { buildVolume, sampleImage, occupancy, cloneVolume, fitImage, blurFitted } from '../engine/volume.js?v=1.5.0';
+import { slicer, sliceList, runPass, passSig } from '../engine/bend.js?v=1.5.0';
+import { voxelMesh, pointCloud, surfaceNets, mergeMeshes } from '../render/mesh.js?v=1.5.0';
+import { toPLY, toOBJ, toSTL } from '../render/models.js?v=1.5.0';
+import { buildScene, clipMask, changedMask, masks, MODES, MODEL_FORMATS } from '../render/scene.js?v=1.5.0';
 import { EFFECT_LIST, randomParams } from '../databender/engine/effects.js?v=3.8.1';
 import { makeStep } from '../databender/engine/pipeline.js?v=3.8.1';
 import { mulberry32 } from '../databender/engine/util.js?v=3.8.1';
@@ -186,8 +186,31 @@ ok(new TextDecoder().decode(plyp.slice(0, 400)).includes('element face 0'), 'poi
   ok(/\nl \d+ \d+\n/.test(wobj), 'wire OBJ has lines');
 }
 
+// --- looks, Evolve and Surprise me: settings in range, a picture for each, and a camera that fits what is shown
+{
+  const { existsSync } = await import('node:fs');
+  const { LOOKS, PLAIN, VALUES, DISPLAY, lookNames, lookState } = await import('../engine/looks.js?v=1.5.0'), { PARTS, evolveLook, surpriseLook } = await import('../engine/evolve.js?v=1.5.0'), { previewLook, frame } = await import('../engine/look.js?v=1.5.0');
+  const { EFFECTS } = await import('../databender/engine/effects.js?v=3.8.1');
+  const step = s => EFFECTS[s.fx] && EFFECTS[s.fx].params.every(q => q.t === 'range' ? s.p[q.k] >= q.min - 1e-6 && s.p[q.k] <= q.max + 1e-6 : !q.opts || q.opts.some(o => o[0] === s.p[q.k]));
+  const fine = o => Object.keys(o.v).every(k => k in VALUES) && Object.keys(o.s.d).every(k => k in DISPLAY) && o.v.depth >= 0.05 && o.v.depth <= 1.5 && o.v.relief >= 0 && o.v.relief <= 1 && o.s.passes.length >= 1 && o.s.passes.length <= 3 && o.s.cur < o.s.passes.length
+    && ['extrude', 'stack', 'cylinder', 'sphere'].includes(o.v.shape) && MODES.some(m => m.value === o.v.render) && o.s.passes.every(p => 'xyz'.includes(p.axis) && p.steps.every(step));
+  const names = lookNames(); ok(new Set(names).size === names.length && names[0] === PLAIN && !lookState(PLAIN).s.passes[0].steps.length, 'look names are unique, the first is the plain photo');
+  for (const n of names) { ok(fine(lookState(n)), n + ' in range'); ok(JSON.stringify(lookState(n)) === JSON.stringify(lookState(n)), n + ' always the same'); ok(existsSync(new URL('../thumbs/' + n.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '.jpg', import.meta.url)), 'picture for ' + n); }
+  for (const g of Object.values(LOOKS)) for (const [n, L] of Object.entries(g)) for (const [, ...st] of L.passes || []) ok(st.every(([fx, p]) => EFFECTS[fx] && Object.keys(p).every(k => EFFECTS[fx].params.some(q => q.k === k))), n + ': known effects and settings');
+  ok(Object.values(PARTS).every(l => l.length > 4), 'Surprise me has effects to draw from');
+  let bad = 0, moved = 0, same = 0;
+  for (let i = 0; i < 3000; i++) { const p = i % 3 ? lookState(names[i % names.length]) : surpriseLook(), was = JSON.stringify(p), e = evolveLook(p, i / 3000); if (!fine(p) || !fine(e)) bad++; if (JSON.stringify(p) !== was) moved++; if (JSON.stringify(e) === was) same++; }
+  ok(!bad && !moved && !same, `evolved looks: ${bad} out of range, ${moved} changed the original, ${same} unchanged of 3000`);
+  const keep = lookState('Skyline'); keep.s.passes[0].axis = 'view'; keep.s.passes[0].basis = { r: [1, 0, 0], u: [0, 1, 0], f: [0, 0, -1] }; ok([...Array(200)].every(() => evolveLook(keep, 1).s.passes.some(p => p.axis === 'view')), 'a pass on its own view axis keeps it');
+  for (const n of names) {
+    const { v, s } = lookState(n), d = s.d, job = { src: { ...v, lut: null, res: 40 }, passes: s.passes, scene: { mode: v.render, thr: v.thr, matter: v.matter, tol: d.tol, ghostAmt: d.ghost, clip: { axis: d.clipAxis, pos: d.clipPos }, toEye: [0, 0, 1], smooth: d.smooth, cube: { size: d.cubeSize, bright: d.cubeBright, jitter: d.jitter }, shells: { count: d.shellCount, opacity: d.shellOpacity }, vol: d, slices: { axis: s.passes[s.cur].axis, spread: d.spread, step: d.sliceStep }, maxTex: 4096 } };
+    const r = await previewLook(img, job, null), w = await runPass(r.src, s.passes[0], r.src); ok(w.rgb.every((x, i) => x === r.vols[0].rgb[i]), n + ' made beside the page equals the app\'s own');
+    for (const a of [0.5, 1.6]) { const c = frame(r, 0.55, 0.38, a, 0.68); ok(c.dist >= 1.2 && c.dist <= 9 && c.target.every(Number.isFinite), n + ' can be framed at ' + a); }
+  }
+}
+
 // --- every relative import carries a version tag
-const files = ['main.js', ...['engine', 'render'].flatMap(d => readdirSync(new URL('../' + d, import.meta.url)).filter(f => f.endsWith('.js')).map(f => d + '/' + f))];
+const files = ['main.js', ...['engine', 'render', 'ui'].flatMap(d => readdirSync(new URL('../' + d, import.meta.url)).filter(f => f.endsWith('.js')).map(f => d + '/' + f))];
 const bad = [];
 for (const f of files) {
   const s = readFileSync(new URL('../' + f, import.meta.url), 'utf8');
@@ -195,6 +218,8 @@ for (const f of files) {
   for (const m of s.matchAll(/new URL\(['"](\.{1,2}\/[^'"]+)['"]/g)) if (!/\?v=\d+\.\d+\.\d+$/.test(m[1])) bad.push(f + ': ' + m[1]);
 }
 ok(!bad.length, 'version-tagged imports: ' + bad.join(', '));
+const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8'), ver = readFileSync(new URL('../main.js', import.meta.url), 'utf8').match(/VERSION = '([^']+)'/)[1];
+ok(['styles.css', 'css/simple.css', 'kit/snicker-kit.css', 'kit/snicker-kit.js', 'main.js'].every(f => html.includes(f + '?v=' + ver)), 'index.html loads its files at ?v=' + ver);
 
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

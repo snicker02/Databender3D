@@ -1,9 +1,9 @@
 // Display scenes: which voxels show (threshold, keep shape, changed only, cut-away) and how (eight "Show as" modes).
 // Pure — no DOM. buildScene() returns what render/view.js draws, plus the mesh that model export writes.
 // MIT License, Copyright (c) 2026 Brad Stefanov (snicker02)
-import { occupancy, lum3 } from '../engine/volume.js?v=1.4.0';
-import { slicer } from '../engine/bend.js?v=1.4.0';
-import { voxelMesh, pointCloud, surfaceNets, cubeMesh, wireMesh, mergeMeshes } from './mesh.js?v=1.4.0';
+import { occupancy, lum3 } from '../engine/volume.js?v=1.5.0';
+import { slicer } from '../engine/bend.js?v=1.5.0';
+import { voxelMesh, pointCloud, surfaceNets, cubeMesh, wireMesh, mergeMeshes } from './mesh.js?v=1.5.0';
 
 export const MODES = [
   { value: 'voxels', label: 'Voxels' }, { value: 'cubes', label: 'Sized cubes' }, { value: 'wire', label: 'Wireframe' }, { value: 'points', label: 'Points' },
