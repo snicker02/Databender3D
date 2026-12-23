@@ -1,22 +1,22 @@
 // Databender3D — volume glitch engine. An image becomes a voxel volume; Databender's effect modules run on its
 // slices (or on the whole volume as one byte stream); rotate it and run the next pass along the new view axis.
 // MIT License, Copyright (c) 2026 Brad Stefanov (snicker02)
-import { buildVolume, occupancy } from './engine/volume.js?v=1.5.0';
-import { runPass, passSig } from './engine/bend.js?v=1.5.0';
-import { buildScene, MODES, MODEL_FORMATS } from './render/scene.js?v=1.5.0';
-import { createView } from './render/view.js?v=1.5.0';
-import { toPLY, toOBJ, toSTL } from './render/models.js?v=1.5.0';
+import { buildVolume, occupancy } from './engine/volume.js?v=1.6.0';
+import { runPass, passSig } from './engine/bend.js?v=1.6.0';
+import { buildScene, MODES, MODEL_FORMATS } from './render/scene.js?v=1.6.0';
+import { createView } from './render/view.js?v=1.6.0';
+import { toPLY, toOBJ, toSTL } from './render/models.js?v=1.6.0';
 import { buildRack } from './databender/ui/panel.js?v=3.8.1';
 import { createStack } from './databender/ui/stack.js?v=3.8.1';
 import { recordVideo } from './databender/ui/record.js?v=3.8.1';
 import { EFFECTS, GROUPS, randomParams } from './databender/engine/effects.js?v=3.8.1';
 import { makeStep, randomSteps } from './databender/engine/pipeline.js?v=3.8.1';
 import { mulberry32 } from './databender/engine/util.js?v=3.8.1';
-import { OnPicture } from './ui/onpicture.js?v=1.5.0';
-import { samplePicture } from './engine/sample.js?v=1.5.0';
-import { lookNames } from './engine/looks.js?v=1.5.0';
+import { OnPicture } from './ui/onpicture.js?v=1.6.0';
+import { samplePicture } from './engine/sample.js?v=1.6.0';
+import { lookNames } from './engine/looks.js?v=1.6.0';
 
-export const VERSION = '1.5.0';
+export const VERSION = '1.6.0';
 const APP = 'Databender3D';
 const $ = id => document.getElementById(id);
 const rseed = () => (Math.random() * 4294967296) >>> 0;
@@ -45,16 +45,48 @@ const view = createView(canvas, {
   onCameraEnd: () => { pic.moved(); if (S.d.clipAxis === 'view') remeshSoon(); },
   onCamera: () => { if (view.auto && S.d.clipAxis === 'view') remeshSoon(400); },
 });
+// ---------- photos ----------
+// The one in use, and those that Undo or Original photo may need again: { id, img, name, builtIn, first }.
+// first: the one you started from, on a photo made with Apply.
+const photos = new Map(); let photoN = 0;
+function addPhoto(p) { p.id = ++photoN; photos.set(p.id, p); return p; }
+function usePhoto(p) { if (E.photo) E.photo.cam = pic.camera(); E.photo = p; E.img = p.img; E.imgName = p.name; E.builtIn = !!p.builtIn; E.srcSig = ''; }
+function photo() { if (!E.img) usePhoto(addPhoto({ img: samplePicture(480, 320), name: 'sample', builtIn: true })); return E.photo; }
+function prunePhotos() {
+  const id = s => parseInt(s, 10);
+  while (H.i > 1 && new Set(H.list.map(id)).size > 10) { H.list.shift(); H.i--; }   // at most ten in the history
+  const used = new Set([E.photo, ...H.list.map(s => photos.get(id(s)))]); for (const p of [...used]) if (p && p.first) used.add(p.first);
+  for (const [k, p] of photos) if (!used.has(p)) photos.delete(k);
+}
+// what you see, as a photo: cut to what is there, on black when the background is dark (dark means empty in a volume)
+function takePicture() {
+  const k = 1600 / Math.max(canvas.width, canvas.height), w = Math.round(canvas.width * k), h = Math.round(canvas.height * k), bg = view.bg, n = parseInt(String(bg).slice(1), 16);
+  const dark = ((n >> 16) * 0.3 + (n >> 8 & 255) * 0.59 + (n & 255) * 0.11) < 50;
+  if (dark) view.bg = '#000000'; let c; try { c = view.renderTo(w, h, { box: false }); } finally { view.bg = bg; } if (!c) return null;
+  const px = c.getContext('2d').getImageData(0, 0, w, h).data; let x0 = 0, y0 = 0, x1 = w, y1 = h;
+  if (dark) {
+    x0 = w; y0 = h; x1 = y1 = 0; for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) if (px[i] + px[i + 1] + px[i + 2] > 24) { if (x < x0) x0 = x; if (x >= x1) x1 = x + 1; if (y < y0) y0 = y; if (y >= y1) y1 = y + 1; }
+    if (x1 - x0 < 8 || y1 - y0 < 8) return null;
+  }
+  const s = Math.min(1, 1024 / Math.max(x1 - x0, y1 - y0)), o = document.createElement('canvas'); o.width = Math.max(1, Math.round((x1 - x0) * s)); o.height = Math.max(1, Math.round((y1 - y0) * s));
+  const g = o.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(c, x0, y0, x1 - x0, y1 - y0, 0, 0, o.width, o.height);
+  const now = photo(); return addPhoto({ img: g.getImageData(0, 0, o.width, o.height), name: now.name, first: now.first || now });
+}
+function originalPhoto() {   // in the look you have now
+  if (!photo().first) { kit.toast('This is the original'); return; }
+  clearTimeout(commitT); commit(); usePhoto(E.photo.first); pic.loaded(); commit(); applyNow(); kit.toast('Back to the original photo');
+}
 // ---------- the controls on the picture (ui/onpicture.js) ----------
 const pic = new OnPicture({
-  view, version: VERSION, toast: m => kit.toast(m), image: () => { if (!E.img) { E.img = samplePicture(480, 320); E.builtIn = true; } return E.img; }, builtIn: () => !!E.builtIn, ready: () => !view.lost && glOk && !E.recording,
+  view, version: VERSION, toast: m => kit.toast(m), image: () => photo().img, builtIn: () => !!E.builtIn, applied: () => !!(E.photo && E.photo.first), takePicture, originalPhoto, ready: () => !view.lost && glOk && !E.recording,
   state: () => { const v = { ...kit.values }; delete v.confirm; return JSON.parse(JSON.stringify({ v, s: S })); },
   // what engine/look.js needs to make a look, and what render/view.js needs to draw it small
   job: o => ({ src: srcOpts(k => o.v[k]), passes: JSON.parse(JSON.stringify(o.s.passes)), scene: sceneOpts(k => o.v[k], o.s.d, o.s.passes[Math.min(o.s.cur, o.s.passes.length - 1)]) }),
   seenAs: o => ({ bg: o.v.bg, shade: o.v.shadeAmt, pt: o.v.pt, ao: o.v.ao, fog: o.v.fog, fogStart: o.v.fogStart, fogBg: o.v.fogBg, fogColor: o.v.fogColor, dof: o.v.dof, focus: o.v.focus }),
   // made: the finished volumes, when they were already made beside the page
-  adopt(o, made) {
-    clearTimeout(commitT); commit(); E.restoring = true;
+  // photo: from Apply, the picture they were made from
+  adopt(o, made, photo) {
+    clearTimeout(commitT); commit(); if (photo) usePhoto(photo); E.restoring = true;
     try { const { auto, spin, ...v } = o.v; kit.setAll(v, { nocommit: true }); } finally { E.restoring = false; }
     S = JSON.parse(JSON.stringify(o.s)); editIdx = -1; E.pending = false;
     if (made) { if (E.running) { killWorker(); E.running = false; busy(false); } E.srcVol = made.src; E.srcSig = srcSig(); E.vols = made.vols; E.sigs = S.passes.map(passSig); E.shapeSig = ''; }
@@ -105,6 +137,8 @@ const confirmDefault = store.get('confirm', true);
 const sections = [
   { id: 'source', title: 'Source', icon: 'open', params: [
     { id: 'load', label: 'Load image…', icon: 'open', run: () => $('file').click() },
+    { id: 'use', label: 'Apply as photo', icon: 'swap', wide: true, tip: 'The picture as it is now becomes your photo, and the look starts over from it', run: () => pic.applyIt() },
+    { id: 'orig', label: 'Original photo', icon: 'undo', wide: true, tip: 'Go back to the photo you started from; the look stays', run: () => originalPhoto() },
     { id: 'shape', label: 'Shape', value: 'extrude', wide: true, dropdown: true, options: [{ value: 'extrude', label: 'Extrude' }, { value: 'stack', label: 'Stack' }, { value: 'cylinder', label: 'Cylinder' }, { value: 'sphere', label: 'Sphere' }],
       tip: 'Extrude: brightness is height. Stack: the image runs through the depth, Relief tapers it. Cylinder / Sphere: the image wraps around, brightness pushes the surface out.' },
     { id: 'res', label: 'Resolution', value: 96, min: 32, max: 256, int: true, unit: ' vox', tip: 'Voxels along the long side (up to 256). Time and memory grow with the cube of this: 256 is about 4× the work of 160, and a View-axis pass on a 256 sphere takes several seconds.' },
@@ -154,18 +188,19 @@ const sections = [
 
 // own history (so Undo / Redo always apply at once, even in confirm mode)
 const H = { list: [], i: -1 };
-const snap = () => { const v = { ...kit.values }; delete v.confirm; return JSON.stringify({ v, s: S }); };
+const snap = () => { const v = { ...kit.values }; delete v.confirm; return photo().id + '|' + JSON.stringify({ v, s: S }); };   // which photo, and the settings
 function commit() {
   if (E.restoring) return;
   clearTimeout(commitT);
   const s = snap(); if (H.i >= 0 && H.list[H.i] === s) return;
-  H.list = H.list.slice(0, H.i + 1); H.list.push(s); if (H.list.length > 200) H.list.shift(); H.i = H.list.length - 1;
+  H.list = H.list.slice(0, H.i + 1); H.list.push(s); if (H.list.length > 200) H.list.shift(); H.i = H.list.length - 1; prunePhotos();
   kit.syncHistory();
 }
 let commitT = 0;
 const commitSoon = () => { clearTimeout(commitT); commitT = setTimeout(commit, 350); };
 function restore(s) {
-  const o = JSON.parse(s);
+  const cut = s.indexOf('|'), ph = photos.get(+s.slice(0, cut)), o = JSON.parse(s.slice(cut + 1));
+  if (ph && ph !== E.photo) { usePhoto(ph); pic.loaded(); if (ph.cam) pic.camera(ph.cam); }   // seen from where you left it
   E.restoring = true;
   try { kit.setAll(o.v, { nocommit: true }); S = o.s; editIdx = -1; } finally { E.restoring = false; }
   if (!S.d) S.d = { ...DISPLAY };
@@ -177,7 +212,7 @@ for (const n of document.querySelectorAll('#fxRack .fx')) { n.dataset.item = 'fx
 { const name = (n, id, label) => { n.dataset.item = id; n.dataset.itemLabel = label; }; name($('stack'), 'stack', 'List of steps'); name($('bRandSteps').parentElement, 'steps.random', 'Random steps, Clear'); }
 const B = pic.btn, onPic = 'On the picture';
 const levels = {
-  simple: ['top.undo', 'top.export', 'bar.photo', 'bar.looks', 'bar.more', 'bar.evolve', 'bar.surprise', 'bar.spin', 'bar.view', 'hint'],
+  simple: ['top.undo', 'top.export', 'bar.photo', 'bar.looks', 'bar.more', 'bar.evolve', 'bar.surprise', 'bar.apply', 'bar.spin', 'bar.view', 'hint'],
   labels: { export: 'Save' },
   save: () => { const r = Math.min(2, 2560 / Math.max(canvas.width, canvas.height)); exportImage({ w: Math.round(canvas.width * r), h: Math.round(canvas.height * r), ext: 'png', mime: 'image/png' }); },
   items: [
@@ -186,6 +221,7 @@ const levels = {
     { id: 'bar.more', label: 'More like this', group: onPic, tip: 'Eight variations to pick from', els: [B.more] },
     { id: 'bar.evolve', label: 'Evolve', group: onPic, tip: 'Change it a little', els: [B.evolve] },
     { id: 'bar.surprise', label: 'Surprise me', group: onPic, tip: 'A brand-new look', els: [B.surprise] },
+    { id: 'bar.apply', label: 'Apply', group: onPic, tip: 'The picture becomes your photo; Photo has the way back', els: [B.apply] },
     { id: 'bar.spin', label: 'Spin', group: onPic, tip: 'Turn it slowly', els: [B.spin] },
     { id: 'bar.view', label: 'Reset view', group: onPic, tip: 'Shows once you have moved', els: [B.view] },
     { id: 'hint', label: 'Mouse and touch hint', group: onPic, els: [$('hint')] },
@@ -420,7 +456,7 @@ async function loadFile(file) {
     const s = Math.min(1, 1024 / Math.max(bmp.width, bmp.height)), w = Math.max(1, Math.round(bmp.width * s)), h = Math.max(1, Math.round(bmp.height * s));
     const c = document.createElement('canvas'); c.width = w; c.height = h;
     const g = c.getContext('2d'); g.drawImage(bmp, 0, 0, w, h);
-    E.builtIn = false; pic.loaded(); E.img = g.getImageData(0, 0, w, h); E.imgName = file.name || 'image'; E.srcSig = '';
+    clearTimeout(commitT); commit(); usePhoto(addPhoto({ img: g.getImageData(0, 0, w, h), name: file.name || 'image' })); pic.loaded(); commit();
     applyNow(); kit.toast('Loaded ' + E.imgName);
   } catch (e) { kit.toast('Could not read that image'); }
 }
@@ -441,13 +477,13 @@ if (window.SnickerShelf) {
 // ------------------------------------------------------------------ compute
 const srcOpts = (g = k => kit.get(k)) => ({ shape: g('shape'), res: g('res'), depth: g('depth'), relief: g('relief'), blur: g('blur'), cutoff: g('cutoff'),
   from: g('from'), invert: g('invert'), lut: g('grad') ? window.SnickerKit.gradLut(g('grad'), 256) : null });
-const srcSig = () => JSON.stringify([E.imgName, E.img ? E.img.width + 'x' + E.img.height : 0, kit.get('shape'), kit.get('res'), kit.get('depth'), kit.get('relief'), kit.get('blur'), kit.get('cutoff'), kit.get('from'), kit.get('invert'), kit.get('grad')]);
+const srcSig = () => JSON.stringify([E.photo ? E.photo.id : 0, E.imgName, E.img ? E.img.width + 'x' + E.img.height : 0, kit.get('shape'), kit.get('res'), kit.get('depth'), kit.get('relief'), kit.get('blur'), kit.get('cutoff'), kit.get('from'), kit.get('invert'), kit.get('grad')]);
 
 function worker() {
   if (!E.workerOk) return null;
   if (E.worker) return E.worker;
   try {
-    const w = new Worker(new URL('./engine/worker.js?v=1.5.0', import.meta.url), { type: 'module' });
+    const w = new Worker(new URL('./engine/worker.js?v=1.6.0', import.meta.url), { type: 'module' });
     w.addEventListener('error', ev => { ev.preventDefault(); if (!w.__ready) { E.workerOk = false; E.worker = null; w.terminate(); if (w.__fail) w.__fail(new Error('worker')); } });
     w.addEventListener('message', ev => { if (ev.data && ev.data.ready) w.__ready = true; });
     E.worker = w; return w;
@@ -481,7 +517,7 @@ $('busyX').addEventListener('click', () => { if (E.recording) { E.recording.canc
 
 async function recompute() {
   const job = ++E.job;
-  if (!E.img) { E.img = samplePicture(480, 320); E.builtIn = true; }
+  photo();
   const ss = srcSig();
   if (ss !== E.srcSig || !E.srcVol) {
     E.srcVol = buildVolume(E.img, srcOpts()); E.srcSig = ss; E.vols = []; E.sigs = []; E.shapeSig = '';

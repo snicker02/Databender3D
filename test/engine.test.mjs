@@ -1,10 +1,10 @@
 // Engine tests (no browser): node test/engine.test.mjs
 // MIT License, Copyright (c) 2026 Brad Stefanov (snicker02)
-import { buildVolume, sampleImage, occupancy, cloneVolume, fitImage, blurFitted } from '../engine/volume.js?v=1.5.0';
-import { slicer, sliceList, runPass, passSig } from '../engine/bend.js?v=1.5.0';
-import { voxelMesh, pointCloud, surfaceNets, mergeMeshes } from '../render/mesh.js?v=1.5.0';
-import { toPLY, toOBJ, toSTL } from '../render/models.js?v=1.5.0';
-import { buildScene, clipMask, changedMask, masks, MODES, MODEL_FORMATS } from '../render/scene.js?v=1.5.0';
+import { buildVolume, sampleImage, occupancy, cloneVolume, fitImage, blurFitted } from '../engine/volume.js?v=1.6.0';
+import { slicer, sliceList, runPass, passSig } from '../engine/bend.js?v=1.6.0';
+import { voxelMesh, pointCloud, surfaceNets, mergeMeshes } from '../render/mesh.js?v=1.6.0';
+import { toPLY, toOBJ, toSTL } from '../render/models.js?v=1.6.0';
+import { buildScene, clipMask, changedMask, masks, MODES, MODEL_FORMATS } from '../render/scene.js?v=1.6.0';
 import { EFFECT_LIST, randomParams } from '../databender/engine/effects.js?v=3.8.1';
 import { makeStep } from '../databender/engine/pipeline.js?v=3.8.1';
 import { mulberry32 } from '../databender/engine/util.js?v=3.8.1';
@@ -189,7 +189,7 @@ ok(new TextDecoder().decode(plyp.slice(0, 400)).includes('element face 0'), 'poi
 // --- looks, Evolve and Surprise me: settings in range, a picture for each, and a camera that fits what is shown
 {
   const { existsSync } = await import('node:fs');
-  const { LOOKS, PLAIN, VALUES, DISPLAY, lookNames, lookState } = await import('../engine/looks.js?v=1.5.0'), { PARTS, evolveLook, surpriseLook } = await import('../engine/evolve.js?v=1.5.0'), { previewLook, frame } = await import('../engine/look.js?v=1.5.0');
+  const { LOOKS, PLAIN, VALUES, DISPLAY, lookNames, lookState } = await import('../engine/looks.js?v=1.6.0'), { PARTS, evolveLook, surpriseLook } = await import('../engine/evolve.js?v=1.6.0'), { previewLook, frame } = await import('../engine/look.js?v=1.6.0');
   const { EFFECTS } = await import('../databender/engine/effects.js?v=3.8.1');
   const step = s => EFFECTS[s.fx] && EFFECTS[s.fx].params.every(q => q.t === 'range' ? s.p[q.k] >= q.min - 1e-6 && s.p[q.k] <= q.max + 1e-6 : !q.opts || q.opts.some(o => o[0] === s.p[q.k]));
   const fine = o => Object.keys(o.v).every(k => k in VALUES) && Object.keys(o.s.d).every(k => k in DISPLAY) && o.v.depth >= 0.05 && o.v.depth <= 1.5 && o.v.relief >= 0 && o.v.relief <= 1 && o.s.passes.length >= 1 && o.s.passes.length <= 3 && o.s.cur < o.s.passes.length
@@ -218,7 +218,7 @@ for (const f of files) {
   for (const m of s.matchAll(/new URL\(['"](\.{1,2}\/[^'"]+)['"]/g)) if (!/\?v=\d+\.\d+\.\d+$/.test(m[1])) bad.push(f + ': ' + m[1]);
 }
 ok(!bad.length, 'version-tagged imports: ' + bad.join(', '));
-const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8'), ver = readFileSync(new URL('../main.js', import.meta.url), 'utf8').match(/VERSION = '([^']+)'/)[1];
+const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8'), ver = readFileSync(new URL('../main.js?v=1.6.0', import.meta.url), 'utf8').match(/VERSION = '([^']+)'/)[1];
 ok(['styles.css', 'css/simple.css', 'kit/snicker-kit.css', 'kit/snicker-kit.js', 'main.js'].every(f => html.includes(f + '?v=' + ver)), 'index.html loads its files at ?v=' + ver);
 
 console.log(`${pass} passed, ${fail} failed`);

@@ -1,11 +1,11 @@
 // Databender3D — the controls on the picture for Simple and My setup (main.js decides which show), the gallery of looks
 // and the mutation grid. Every picture in them is a whole volume, glitched and drawn small.
 // MIT License, Copyright (c) 2026 Brad Stefanov (snicker02)
-import { h, buildBar, Gallery, MutationGrid, look, apart } from './simple.js?v=1.5.0';
-import { Renderer } from './render.js?v=1.5.0';
-import { LOOKS, lookState, lookCam } from '../engine/looks.js?v=1.5.0';
-import { frame, points } from '../engine/look.js?v=1.5.0';
-import { evolveLook, surpriseLook } from '../engine/evolve.js?v=1.5.0';
+import { h, buildBar, Gallery, MutationGrid, look, apart } from './simple.js?v=1.6.0';
+import { Renderer } from './render.js?v=1.6.0';
+import { LOOKS, PLAIN, lookState, lookCam } from '../engine/looks.js?v=1.6.0';
+import { frame, points } from '../engine/look.js?v=1.6.0';
+import { evolveLook, surpriseLook } from '../engine/evolve.js?v=1.6.0';
 
 const $ = (id) => document.getElementById(id);
 export const fileOf = (n) => n.toLowerCase().replace(/[^a-z0-9]+/g, '-');
@@ -20,34 +20,45 @@ export class OnPicture {
     this.app = app; this.rend = new Renderer(); this.made = new WeakMap(); this.busy = 0; this.refit = true;
     const view = $('viewer'), V = app.view; this.home(V);
     const { bar, btn } = buildBar(view, [
-      ['photo', 'photo', 'Photo', 'Use your own photo', () => $('file').click()],
+      ['photo', 'photo', 'Photo', 'Use your own photo', () => { if (!app.applied()) { $('file').click(); return; } this.stripEl.hidden = !this.stripEl.hidden; this.sync(); }],
       ['looks', 'pictures', 'Looks', 'Pick a look by its picture', () => this.openLooks()],
       ['more', 'more', 'More like this', 'See eight variations of this and pick the one you like', () => this.openGrid(true)],
       ['evolve', 'evolve', 'Evolve', 'Change this a little', () => this.evolve()],
       ['surprise', 'surprise', 'Surprise me', 'A brand-new look', () => this.surprise()],
+      ['apply', 'apply', 'Apply', 'Make this picture your photo, and carry on from it', () => this.applyIt()],
       ['spin', 'spin', 'Spin', 'Turn it slowly', () => { app.spin(!app.spin()); this.sync(); }],
       ['view', 'view', 'Reset view', 'Center it again', () => { V.reset(); this.moved(); }]
     ]);
     this.bar = bar; this.btn = btn; btn.view.hidden = true;
+    this.stripEl = h('div', { class: 'sb-strip', role: 'group', 'aria-label': 'Photo', hidden: true },
+      h('button', { type: 'button', text: 'Choose a photo…', onclick: () => $('file').click() }), h('button', { type: 'button', text: 'Original photo', title: 'Go back to the photo you started from', onclick: () => this.original() }));
     this.wait = h('div', { class: 'sb-wait', role: 'status', hidden: true, text: 'Working…' });
     this.start = h('div', { class: 'sb-start' }, h('b', { text: 'Start with a picture' }),
       h('div', {}, h('button', { type: 'button', class: 'go', text: 'Choose a photo…', onclick: () => $('file').click() }), h('button', { type: 'button', text: 'Use this one', onclick: () => this.openLooks() })));
-    view.append(this.wait, this.start);
+    view.append(this.stripEl, this.wait, this.start);
     this.gallery = new Gallery({ host: view, title: 'Looks', version: app.version, current: () => this.current, onPick: (n) => this.pick(n),
       groups: () => Object.entries(LOOKS).map(([g, l]) => [g, Object.keys(l).map((n) => ({ key: n, name: n, file: fileOf(n) }))]) });
     const open = this.gallery.open.bind(this.gallery), close = this.gallery.close.bind(this.gallery);
-    this.gallery.open = () => { open(); if (!app.builtIn()) this.redraw(); };
+    this.gallery.open = () => { open(); if (!app.builtIn() || this.gallery.list.querySelector('canvas')) this.redraw(); };
     this.gallery.close = () => { close(); this.token = null; this.rend.drop(); };
     this.grid = new MutationGrid({ host: view, aspect: () => view.clientWidth / Math.max(1, view.clientHeight), parent: () => app.state(), breed: (p, s) => evolveLook(p, s),
       apply: (p) => { this.current = null; const r = this.made.get(p); if (r) this.show(p, r); else app.adopt(p); }, begin: () => this.rend.drop(), end: () => this.rend.drop(), frame: () => this.tiles() });
     // the other listeners on the view are for turning it: keep them from hearing presses on these
-    for (const e of [bar, this.start, this.gallery.root, this.grid.root]) for (const t of ['pointerdown', 'dblclick', 'wheel', 'touchstart']) e.addEventListener(t, (x) => x.stopPropagation(), { passive: true });
+    for (const e of [bar, this.stripEl, this.start, this.gallery.root, this.grid.root]) for (const t of ['pointerdown', 'dblclick', 'wheel', 'touchstart']) e.addEventListener(t, (x) => x.stopPropagation(), { passive: true });
   }
   home(o) { this.app.view.home = this.home0 = { az: o.az, el: o.el, dist: o.dist, target: [...o.target] }; }
+  camera(c) { const V = this.app.view, at = (o) => ({ az: o.az, el: o.el, dist: o.dist, target: [...o.target] }); if (!c) return { now: at(V), home: at(this.home0) }; this.refit = false; this.home(c.home); Object.assign(V, at(c.now)); V.redraw(); this.moved(); }
   open() { return this.gallery.isOpen || this.grid.isOpen; }
-  loaded() { this.start.remove(); this.fresh = {}; this.refit = true; }
+  loaded() { this.start.remove(); this.fresh = {}; this.refit = true; this.sync(); }
+  // Apply: this picture becomes the photo, and stands there as a volume of its own, ready for the next look
+  applyIt() { this.job(async () => {
+    const p = this.app.takePicture(); if (!p) throw new Error('nothing could be drawn');
+    const o = lookState(PLAIN), r = await this.rend.run(p.img, this.app.job(o)); this.app.spin(false); this.fresh = {}; this.show(o, r, [-0.2, 0.14], p);   // nearly from the front: what you saw, now with depth
+    this.current = PLAIN; this.stripEl.hidden = false; this.sync(); this.app.toast('This is your photo now');
+  }); }
+  original() { this.job(async () => { this.app.originalPhoto(); }); }
   moved() { const V = this.app.view, o = this.home0; this.btn.view.hidden = (V.auto || near(V.az, o.az)) && Math.abs(V.el - o.el) < 0.01 && Math.abs(V.dist - o.dist) < 0.02 && !V.target.some((t, i) => Math.abs(t - o.target[i]) > 0.005); }
-  sync() { const on = !!this.app.spin(); this.btn.spin.classList.toggle('on', on); this.btn.spin.setAttribute('aria-pressed', String(on)); this.moved(); }
+  sync() { if (!this.app.applied()) this.stripEl.hidden = true; this.btn.photo.classList.toggle('on', !this.stripEl.hidden); const on = !!this.app.spin(); this.btn.spin.classList.toggle('on', on); this.btn.spin.setAttribute('aria-pressed', String(on)); this.moved(); }
   // Runs one thing at a time, and says so when it takes a moment
   async job(fn) {
     if (this.busy) return; if (!this.app.ready()) { this.app.toast('Not ready yet'); return; }
@@ -61,8 +72,8 @@ export class OnPicture {
   shown(scene, vol, thr) { if (!this.refit || !this.inUse()) return; this.refit = false; const V = this.app.view, to = this.from(points(scene, vol, thr), null, V.aspect(), this.room()); if (to.dist) { this.home(to); Object.assign(V, to, { target: [...to.target] }); V.redraw(); } }
   // where to look from: cam ([turned, tilted]) or as it is now, moved so that the whole thing fits. If you zoomed or moved it yourself, it stays.
   from(r, cam, aspect, lift = 0) { const V = this.app.view; return !cam && this.zoomed() ? {} : frame(r, cam ? cam[0] : V.az, cam ? cam[1] : V.el, aspect, V.fov, lift); }
-  show(o, r, cam) {
-    const V = this.app.view, to = this.from(r, cam, V.aspect(), this.room()); this.app.adopt(o, r);
+  show(o, r, cam, photo) {
+    const V = this.app.view, to = this.from(r, cam, V.aspect(), this.room()); this.app.adopt(o, r, photo);
     if (to.dist) { this.home(to); Object.assign(V, to, { target: [...to.target] }); V.redraw(); } this.sync();
   }
   inUse() { return document.body.matches('.sk-simple, .sk-mysetup'); }

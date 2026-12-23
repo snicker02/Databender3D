@@ -1,8 +1,8 @@
 // One look from start to finish, for engine/preview.js or, without workers, the page. Pure, no DOM.
 // MIT License, Copyright (c) 2026 Brad Stefanov (snicker02)
-import { buildVolume, occupancy } from './volume.js?v=1.5.0';
-import { runPass } from './bend.js?v=1.5.0';
-import { buildScene } from '../render/scene.js?v=1.5.0';
+import { buildVolume, occupancy } from './volume.js?v=1.6.0';
+import { runPass } from './bend.js?v=1.6.0';
+import { buildScene } from '../render/scene.js?v=1.6.0';
 // some of the points on show, in the viewer's units: enough to tell where to put the camera
 export function points(scene, v, thr) {
   const k = 2 / Math.max(...scene.dims, 1), out = [], add = (a, n, every) => { const st = Math.max(1, Math.floor(n / 1500)); for (let i = 0; i < n; i += st) out.push(a[i * every] * k, a[i * every + 1] * k, a[i * every + 2] * k); };

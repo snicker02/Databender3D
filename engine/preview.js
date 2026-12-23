@@ -1,7 +1,7 @@
 // Module worker: a whole look at once — the volume, its passes and the scene to draw — for the gallery, the grid and
 // trying things out. in: { img } once, then { id, src, passes, scene }; out: { ready }, { id, src, vols, scene } or { id, error }
 // MIT License, Copyright (c) 2026 Brad Stefanov (snicker02)
-import { previewLook } from './look.js?v=1.5.0';
+import { previewLook } from './look.js?v=1.6.0';
 let img = null, last = null;   // last: the volume before any glitch, kept while the source settings stay the same
 self.onmessage = async (e) => {
   const d = e.data; if (d.img) { img = d.img; last = null; return; }
